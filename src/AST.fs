@@ -267,7 +267,7 @@ and Expr<'E,'T> =
     /// Access a specific element of an array (indexed).
     | ArrayElem of target: Node<'E,'T>
                  * index: Node<'E,'T>
-                 
+
     /// Copy of a structure
     | Copy of arg: Node<'E,'T>
 
