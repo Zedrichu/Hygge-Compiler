@@ -9,6 +9,7 @@ module Interpreter
 open AST
 open System
 
+
 /// Does the given AST node represent a value?
 let rec isValue (node: Node<'E,'T>): bool =
     match node.Expr with
@@ -142,6 +143,10 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
             Some(env, {node with Expr = IntVal(v1 / v2)})
         | FloatVal(v1), FloatVal(v2) when v2 <> 0f ->
             Some(env, {node with Expr = FloatVal(v1 / v2)})
+        | IntVal(v1), IntVal(v2) when v2 = 0 ->
+            None // Division by zero
+        | FloatVal(v1), FloatVal(v2) when v2 = 0f ->
+            None // Division by zero
         | _, _ ->
             match (reduceLhsRhs env lhs rhs) with
             | Some(env', lhs', rhs') ->
@@ -166,6 +171,10 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
         | FloatVal(value) when value >= 0.0f ->
             let sqrt = Math.Sqrt(float value)
             Some(env, {node with Expr = FloatVal(float32 sqrt)})
+        | IntVal(value) when value < 0 ->
+            None // Negative square root
+        | FloatVal(value) when value < 0.0f ->
+            None // Negative square root
         | _ ->
             match (reduce env arg) with
             | Some(env', arg2) ->
