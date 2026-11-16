@@ -40,6 +40,7 @@
     <Compile Include="src/Typechecker.fs" />
     <Compile Include="src/PrettyPrinter.fs" />
     <Compile Include="src/Interpreter.fs" />
+    <Compile Include="src/PartialEvaluation.fs" />
     <Compile Include="src/RISCV.fs" />
     <Compile Include="src/RISCVCodegen.fs" />
     <Compile Include="src/ANFRISCVCodegen.fs" />
