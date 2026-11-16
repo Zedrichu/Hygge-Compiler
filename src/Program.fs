@@ -122,6 +122,46 @@ let rec internal interpret (opt: CmdLine.InterpreterOptions): int =
                     doInterpret tast (opt.LogLevel = Log.LogLevel.debug || opt.Verbose)
 
 
+/// Disjoint union type that represents the optimization level for the compiler.
+/// The levels are:
+/// - None: No optimization (default)
+/// - Peephole: Peephole optimization (level 1)
+/// - PartialEval: Partial evaluation optimization on the typed AST (level 2)
+/// - CP_CSE: ANF optimizations (Copy Propagation and Common Subexpression Elimination) (level 3)
+/// - PreCodegen: Pre-codegen optimizations (level 4 === level 2 + level 3)
+/// - All: All optimizations (level 5 === level 1 + level 4)
+type OptimizationLevel =
+    | None = 0u
+    | Peephole = 1u
+    | PartialEval = 2u
+    | CP_CSE = 3u
+    | PreCodegen = 4u
+    | All = 5u
+type OptimizationPass =
+    | PartialEvaluation
+    | CopyPropagationCSE
+    | Peephole
+
+
+let parseOptimizationLevel (value: uint) =
+    if value <= 5u then
+        Ok (LanguagePrimitives.EnumOfValue<uint32, OptimizationLevel>(value))
+    else
+        Error $"Invalid optimization level: {value}. Valid levels are 0-5."
+
+
+/// Map the optimization level to the corresponding list of optimization passes
+let mapLevelToPasses (level: OptimizationLevel): OptimizationPass list =
+    match level with
+    | OptimizationLevel.None        -> []
+    | OptimizationLevel.Peephole    -> [Peephole]
+    | OptimizationLevel.PartialEval -> [PartialEvaluation]
+    | OptimizationLevel.CP_CSE      -> [CopyPropagationCSE]
+    | OptimizationLevel.PreCodegen  -> [PartialEvaluation; CopyPropagationCSE]
+    | OptimizationLevel.All         -> [PartialEvaluation; CopyPropagationCSE; Peephole]
+    | _ -> failwith $"Invalid optimization level: %d{int level}"
+
+
 /// Auxiliary function that attempts to compile the assembly code in the given
 /// filename, and returns Ok (with the compiled assembly code) or Error.
 let internal generateAsm (filename: string)
@@ -134,17 +174,35 @@ let internal generateAsm (filename: string)
         Error()
     | Ok(ast) ->
         Log.info "Lexing and parsing succeeded."
-        match (Typechecker.typecheck ast) with
-        | Error(typErrs) ->
+        match (Typechecker.typecheck ast, parseOptimizationLevel optimize) with
+        | Error(typErrs), _ ->
             for posErr in typErrs do
                 Log.error (Util.formatMsg posErr)
             Error()
-        | Ok(tast) ->
+        | _, Error(msg) ->
+            Log.error $"%s{msg}"
+            Error()
+        | Ok(tast), Ok(optLevel) ->
             Log.info "Type checking succeeded."
+            let optPasses = mapLevelToPasses optLevel
+            let tast =
+                if List.contains PartialEvaluation optPasses then
+                    Log.debug $"Performing partial evaluation on the typed AST"
+                    let tast = PartialEvaluation.optimize tast
+                    Log.debug $"%s{PrettyPrinter.prettyPrint tast}"
+                    Log.info "Partial evaluation optimization succeeded."
+                    tast
+                else
+                    tast
+            let anf = anf || List.contains CopyPropagationCSE optPasses
             let asm =
                 if anf then
                     Log.debug $"Transforming AST into ANF"
-                    let anf = if(optimize >= 2u) then ANF.optTransform tast else ANF.transform tast
+                    let anf =
+                        if (List.contains CopyPropagationCSE optPasses) then
+                            ANF.optTransform tast
+                        else
+                            ANF.transform tast
                     let registers =
                         if (maxRegisters >= 3u) && (maxRegisters <= 18u) then
                             maxRegisters
@@ -157,7 +215,7 @@ let internal generateAsm (filename: string)
                 else
                     RISCVCodegen.codegen tast
             /// Assembly code after optimization (if enabled)
-            let asm2 = if (optimize >= 1u)
+            let asm2 = if (List.contains Peephole optPasses)
                            then Peephole.optimize asm
                            else asm
             Ok(asm2)
