@@ -129,7 +129,7 @@ and internal partialEvalChildren (node: Node<'E, 'T>) (state: OptState<'E, 'T>) 
             let acceptScope = isFreezingState env2
             let init', env' = if acceptInit then (init', env1) else (init, env)
             let scope', env' = if acceptScope then (scope', env2) else (scope, env')
-            let rebuilt = { node with Expr = LetT(name, tpe, init', scope') }
+            let rebuilt = { node with Expr = LetRec(name, tpe, init', scope') }
             retryParentReduction rebuilt (env', fuel2 - 1) (initChanged && acceptInit ||
                                                             scopeChanged && acceptScope)
         | Lambda(args, body) -> reduceUnaryNode node state (fun b -> Lambda(args, b)) body
