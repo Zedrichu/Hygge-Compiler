@@ -1,0 +1,2 @@
+let x = readInt();
+println(x + 2 * 3)

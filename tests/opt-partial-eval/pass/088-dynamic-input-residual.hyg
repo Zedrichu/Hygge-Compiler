@@ -1,0 +1,6 @@
+let a = readInt();
+let b = readInt();
+let c = a;
+let d = b;
+let res: int = (a + b) * (a + b) * (c + d);
+println(res)

@@ -1,0 +1,3 @@
+let x = 40;
+println(x);
+println(x + 2)

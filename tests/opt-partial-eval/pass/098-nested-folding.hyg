@@ -1,0 +1,3 @@
+let result = (((2 + 3) * (4 + 1)) - (3 * 5)) + 1;
+assert(result = 11);
+println(result)

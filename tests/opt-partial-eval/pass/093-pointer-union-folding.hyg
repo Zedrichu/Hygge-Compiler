@@ -1,0 +1,12 @@
+type Optional = union {
+  Some: int;
+  None: unit
+};
+
+let x: Optional = Some{40};
+let res: int =
+  match x with {
+    Some{y} -> y + 2;
+    None{_} -> 0
+  };
+println(res)
