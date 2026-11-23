@@ -89,145 +89,171 @@ let rec internal partialEval (state: OptResult<'E, 'T>) : OptResult<'E, 'T> =
             if (isReductionSafe optResult.Env) then optResult
             else { state with Fuel = optResult.Fuel }
 
-and internal partialEvalChildren (node: Node<'E, 'T>) (state: OptState<'E, 'T>) : OptResult<'E, 'T> =
-    let env, fuel = state
-    if fuel <= 0 then node, env, fuel, false
+and internal partialEvalChildren (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
+    let node, env, fuel = state.Current, state.Env, state.Fuel
+    if fuel <= 0 then { state with Changed = false }
     else
         match node.Expr with
-        | Var _ -> node, env, fuel, false
-        | Add(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Add(l, r)) lhs rhs
-        | Sub(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Sub(l, r)) lhs rhs
-        | Mult(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Mult(l, r)) lhs rhs
-        | Div(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Div(l, r)) lhs rhs
-        | Mod(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Mod(l, r)) lhs rhs
-        | Min(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Min(l, r)) lhs rhs
-        | Max(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Max(l, r)) lhs rhs
-        | And(lhs, rhs) -> reduceBinaryNode node state (fun l r -> And(l, r)) lhs rhs
-        | Or(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Or(l, r)) lhs rhs
-        | Eq(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Eq(l, r)) lhs rhs
-        | Less(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Less(l, r)) lhs rhs
-        | LessEq(lhs, rhs) -> reduceBinaryNode node state (fun l r -> LessEq(l, r)) lhs rhs
-        | Greater(lhs, rhs) -> reduceBinaryNode node state (fun l r -> Greater(l, r)) lhs rhs
-        | GreaterEq(lhs, rhs) -> reduceBinaryNode node state (fun l r -> GreaterEq(l, r)) lhs rhs
-        | Not(arg) -> reduceUnaryNode node state Not arg
-        | Sqrt(arg) -> reduceUnaryNode node state Sqrt arg
-        | Print(arg) -> reduceUnaryNode node state Print arg
-        | PrintLn(arg) -> reduceUnaryNode node state PrintLn arg
+        | Var _ -> { Current = node; Env = env; Fuel = fuel; Changed = false }
+        | Add(lhs, rhs)         -> reduceBinaryNode state (fun l r -> Add(l, r)) lhs rhs
+        | Sub(lhs, rhs)         -> reduceBinaryNode state (fun l r -> Sub(l, r)) lhs rhs
+        | Mult(lhs, rhs)        -> reduceBinaryNode state (fun l r -> Mult(l, r)) lhs rhs
+        | Div(lhs, rhs)         -> reduceBinaryNode state (fun l r -> Div(l, r)) lhs rhs
+        | Mod(lhs, rhs)         -> reduceBinaryNode state (fun l r -> Mod(l, r)) lhs rhs
+        | Min(lhs, rhs)         -> reduceBinaryNode state (fun l r -> Min(l, r)) lhs rhs
+        | Max(lhs, rhs)         -> reduceBinaryNode state (fun l r -> Max(l, r)) lhs rhs
+        | And(lhs, rhs)         -> reduceBinaryNode state (fun l r -> And(l, r)) lhs rhs
+        | Or(lhs, rhs)          -> reduceBinaryNode state (fun l r -> Or(l, r)) lhs rhs
+        | Eq(lhs, rhs)          -> reduceBinaryNode state (fun l r -> Eq(l, r)) lhs rhs
+        | Less(lhs, rhs)        -> reduceBinaryNode state (fun l r -> Less(l, r)) lhs rhs
+        | LessEq(lhs, rhs)      -> reduceBinaryNode state (fun l r -> LessEq(l, r)) lhs rhs
+        | Greater(lhs, rhs)     -> reduceBinaryNode state (fun l r -> Greater(l, r)) lhs rhs
+        | GreaterEq(lhs, rhs)   -> reduceBinaryNode state (fun l r -> GreaterEq(l, r)) lhs rhs
+        | Not(arg)              -> reduceUnaryNode state Not arg
+        | Sqrt(arg)             -> reduceUnaryNode state Sqrt arg
+        | Print(arg)            -> reduceUnaryNode state Print arg
+        | PrintLn(arg)          -> reduceUnaryNode state PrintLn arg
         | If(condition, ifTrue, ifFalse) ->
-            let condition', env', fuel', conditionChanged = partialEval condition (env, fuel - 1)
-            let condAccepted = isFreezingState env'
-            let condition', env' = if condAccepted then (condition', env') else (condition, env)
-            match condition'.Expr with
+            let condState = { state with Current = condition; Changed = false }
+            let conditionReduct = partialEval condState
+            let condition' = if isReductionSafe conditionReduct.Env then conditionReduct
+                             else condState
+            match condition'.Current.Expr with
             | BoolVal true ->
-                let result, env'', fuel'', _ = partialEval ifTrue (env', fuel' - 1)
-                result, env'', fuel'', true
+                let ifTrueState = { condition' with Current = ifTrue; Changed = false }
+                let ifTrueReduct = partialEval ifTrueState
+                if isReductionSafe ifTrueReduct.Env then ifTrueReduct
+                else { ifTrueState with Fuel = ifTrueReduct.Fuel; Changed = true }
             | BoolVal false ->
-                let result, env'', fuel'', _ = partialEval ifFalse (env', fuel' - 1)
-                result, env'', fuel'', true
+                let ifFalseState = { condition' with Current = ifFalse; Changed = false }
+                let ifFalseReduct = partialEval ifFalseState
+                if isReductionSafe ifFalseReduct.Env then ifFalseReduct
+                else { ifFalseState with Fuel = ifFalseReduct.Fuel; Changed = true }
             | _ ->
-                let ifTrue', env'', fuel'', trueChanged = partialEval ifTrue (env', fuel' - 1)
-                let trueAccepted = isFreezingState env''
-                let ifTrue', env'' = if trueAccepted then (ifTrue', env'') else (ifTrue, env')
-                let ifFalse', env''', fuel''', falseChanged =
-                    partialEval ifFalse (env'', fuel'' - 1)
-                let falseAccepted = isFreezingState env'''
-                let ifFalse', env''' = if falseAccepted then (ifFalse', env''') else (ifFalse, env'')
-                let changed = conditionChanged && condAccepted ||
-                              trueChanged && trueAccepted ||
-                              falseChanged && falseAccepted
-                let rebuilt = { node with Expr = If(condition', ifTrue', ifFalse') }
-                retryParentReduction rebuilt (env''', fuel''' - 1) changed
-        | Seq nodes ->
-            let nodes', env', fuel', changed = reduceList nodes state
-            let rebuilt = { node with Expr = Seq(nodes') }
-            retryParentReduction rebuilt (env', fuel' - 1) changed
-        | Type(name, def, scope) -> reduceUnaryNode node state (fun sc -> Type(name, def, sc)) scope
-        | Ascription(tpe, arg) -> reduceUnaryNode node state (fun n -> Ascription(tpe, n)) arg
-        | Assertion(arg) -> reduceUnaryNode node state Assertion arg
-        | Let(name, init, scope) -> // Assumes a stuck reduction of the initializer
-            let init', env1, fuel1, initChanged = partialEval init (env, fuel - 1)
-            let acceptInit = isFreezingState env1
-            let scope', env2, fuel2, scopeChanged = partialEval scope (env1, fuel1 - 1)
-            let acceptScope = isFreezingState env2
-            let init', env' = if acceptInit then (init', env1) else (init, env)
-            let scope', env' = if acceptScope then (scope', env2) else (scope, env')
-            let rebuilt = { node with Expr = Let(name, init', scope') }
-            retryParentReduction rebuilt (env', fuel2 - 1) (initChanged && acceptInit ||
-                                                            scopeChanged && acceptScope)
-        | LetT(name, tpe, init, scope) -> // Assumes a stuck reduction of the initializer
-            let init', env1, fuel1, initChanged = partialEval init (env, fuel - 1)
-            let acceptInit = isFreezingState env1
-            let scope', env2, fuel2, scopeChanged = partialEval scope (env1, fuel1 - 1)
-            let acceptScope = isFreezingState env2
-            let init', env' = if acceptInit then (init', env1) else (init, env)
-            let scope', env' = if acceptScope then (scope', env2) else (scope, env')
-            let rebuilt = { node with Expr = LetT(name, tpe, init', scope') }
-            retryParentReduction rebuilt (env', fuel2 - 1) (initChanged && acceptInit ||
-                                                            scopeChanged && acceptScope)
-        | LetRec(name, tpe, init, scope) -> // Assumes a stuck reduction of the initializer
-            let init', env1, fuel1, initChanged = partialEval init (env, fuel - 1)
-            let acceptInit = isFreezingState env1
-            let scope', env2, fuel2, scopeChanged = partialEval scope (env1, fuel1 - 1)
-            let acceptScope = isFreezingState env2
-            let init', env' = if acceptInit then (init', env1) else (init, env)
-            let scope', env' = if acceptScope then (scope', env2) else (scope, env')
-            let rebuilt = { node with Expr = LetRec(name, tpe, init', scope') }
-            retryParentReduction rebuilt (env', fuel2 - 1) (initChanged && acceptInit ||
-                                                            scopeChanged && acceptScope)
-        | Lambda(args, body) -> reduceUnaryNode node state (fun b -> Lambda(args, b)) body
-        | Application(func, args) ->
-            let func', env', fuel', funcChanged = partialEval func (env, fuel - 1)
-            let fnAccepted = isFreezingState env'
-            let func', env' = if fnAccepted then (func', env') else (func, env)
+                let ifTrueState = { condition' with Current = ifTrue; Changed = false }
+                let ifTrueReduct = partialEval ifTrueState
+                let ifTrueState' = if isReductionSafe ifTrueReduct.Env then ifTrueReduct
+                                   else { ifTrueState with Fuel = ifTrueReduct.Fuel }
 
-            let args', env', fuel', argsChanged = reduceList args (env', fuel' - 1)
-            let accepted = isFreezingState env'
-            let rebuilt = { node with Expr = Application(func', args') }
-            retryParentReduction rebuilt (env', fuel' - 1) (funcChanged && fnAccepted ||
-                                                            argsChanged && accepted)
+                let ifFalseState = { condition' with Current = ifFalse; Changed = false }
+                let ifFalseReduct = partialEval ifFalseState
+                let ifFalseState' = if isReductionSafe ifFalseReduct.Env then ifFalseReduct
+                                    else { ifFalseState with Fuel = ifFalseReduct.Fuel }
+
+                let changed = condition'.Changed || ifTrueState'.Changed || ifFalseState'.Changed
+                let rebuilt = { node with Expr = If(condition'.Current,
+                                                    ifTrueState'.Current,
+                                                    ifFalseState'.Current) }
+                let rebuiltState = { ifFalseState' with Current = rebuilt; Changed = changed }
+                retryParentReduction changed rebuiltState
+        | Seq nodes ->
+            let nodes', state' = reduceList nodes state
+            let nodes', state' = if isReductionSafe state'.Env then (nodes', state')
+                                 else (nodes, { state with Fuel = state'.Fuel })
+            let rebuilt = { node with Expr = Seq(nodes') }
+            let rebuiltState = { state' with Current = rebuilt }
+            retryParentReduction state'.Changed rebuiltState
+        | Type(name, def, scope) -> reduceUnaryNode state (fun sc -> Type(name, def, sc)) scope
+        | Ascription(tpe, arg) -> reduceUnaryNode state (fun n -> Ascription(tpe, n)) arg
+        | Assertion(arg) -> reduceUnaryNode state Assertion arg
+        | Let(name, init, scope) -> // Assumes a stuck reduction of the initializer
+            let initState = { state with Current = init; Changed = false }
+            let init' = partialEval initState
+            let init' = if isReductionSafe init'.Env then init'
+                        else { initState with Fuel = init'.Fuel }
+
+            let scopeState = { init' with Current = scope; Changed = false }
+            let scope' = partialEval scopeState
+            let scope' = if isReductionSafe scope'.Env then scope' else scopeState
+
+            let rebuilt = { node with Expr = Let(name, init'.Current, scope'.Current) }
+            let rebuiltState = { scope' with Current = rebuilt
+                                             Changed = init'.Changed || scope'.Changed }
+            retryParentReduction (init'.Changed || scope'.Changed) rebuiltState
+        | LetT(name, tpe, init, scope) -> // Assumes a stuck reduction of the initializer
+            let initState = { state with Current = init; Changed = false }
+            let init' = partialEval initState
+            let init' = if isReductionSafe init'.Env then init' else initState
+
+            let scopeState = { init' with Current = scope; Changed = false }
+            let scope' = partialEval scopeState
+            let scope' = if isReductionSafe scope'.Env then scope' else scopeState
+
+            let rebuilt = { node with Expr = LetT(name, tpe, init'.Current, scope'.Current) }
+            let rebuiltState = { scope' with Current = rebuilt
+                                             Changed = init'.Changed || scope'.Changed }
+            retryParentReduction (init'.Changed || scope'.Changed) rebuiltState
+        | LetRec(name, tpe, init, scope) -> // Assumes a stuck reduction of the initializer
+            let initState = { state with Current = init; Changed = false }
+            let init' = partialEval initState
+            let init' = if isReductionSafe init'.Env then init' else initState
+
+            let scopeState = { init' with Current = scope; Changed = false }
+            let scope' = partialEval scopeState
+            let scope' = if isReductionSafe scope'.Env then scope' else scopeState
+
+            let rebuilt = { node with Expr = LetRec(name, tpe, init'.Current, scope'.Current) }
+            let rebuiltState = { scope' with Current = rebuilt
+                                             Changed = init'.Changed || scope'.Changed }
+            retryParentReduction (init'.Changed || scope'.Changed) rebuiltState
+        | Lambda(args, body) -> reduceUnaryNode state (fun b -> Lambda(args, b)) body
+        | Application(func, args) ->
+            let funcReduct = partialEval { state with Current = func; Changed = false }
+            let func' = if isReductionSafe funcReduct.Env then funcReduct
+                        else { state with Current = func }
+
+            let args', argsState = reduceList args func'
+            let args', argsState = if isReductionSafe argsState.Env then (args', argsState)
+                                   else (args, func')
+            let rebuilt = { node with Expr = Application(func'.Current, args') }
+            let rebuiltState = { argsState with Current = rebuilt
+                                                Changed = func'.Changed || argsState.Changed }
+            retryParentReduction (func'.Changed || argsState.Changed) rebuiltState
         | StructCons fields ->
             let fieldNames, fieldChildren = fields |> List.unzip
-            let fieldsChildren', env', fuel', changed = reduceList fieldChildren state
-            let accepted = isFreezingState env'
-            let fieldsChildren', env' =
-                if accepted then (fieldsChildren', env') else (fieldChildren, env)
+            let fieldsChildren', state' = reduceList fieldChildren state
+            let fieldsChildren', state' = if isReductionSafe state'.Env then (fieldsChildren', state')
+                                          else (fieldChildren, state)
             let fields' = List.zip fieldNames fieldsChildren'
             let rebuilt = { node with Expr = StructCons(fields') }
-            retryParentReduction rebuilt (env', fuel' - 1) (changed && accepted)
+            let rebuiltState = { state' with Current = rebuilt }
+            retryParentReduction state'.Changed rebuiltState
         | FieldSelect(target, field) ->
-            reduceUnaryNode node state (fun t -> FieldSelect(t, field)) target
-        | UnionCons(label, cons) -> reduceUnaryNode node state (fun c -> UnionCons(label, c)) cons
+            reduceUnaryNode state (fun t -> FieldSelect(t, field)) target
+        | UnionCons(label, cons) -> reduceUnaryNode state (fun c -> UnionCons(label, c)) cons
         | ArrayCons(length, init) ->
-            reduceBinaryNode node state (fun l i -> ArrayCons(l, i)) length init
+            reduceBinaryNode state (fun l i -> ArrayCons(l, i)) length init
         | ArrayElem(target, index) ->
-            reduceBinaryNode node state (fun t i -> ArrayElem(t, i)) target index
-        | ArrayLength target -> reduceUnaryNode node state ArrayLength target
+            reduceBinaryNode state (fun t i -> ArrayElem(t, i)) target index
+        | ArrayLength target -> reduceUnaryNode state ArrayLength target
         | ArraySlice(target, start, length) ->
-            let target', env', fuel', arrChanged = partialEval target (env, fuel - 1)
-            let accepted = isFreezingState env'
-            let target', env' = if accepted then (target', env') else (target, env)
+            let arrTargetState = { state with Current = target; Changed = false }
+            let reducedArr = partialEval arrTargetState
+            let arrTargetState' = if isReductionSafe reducedArr.Env then reducedArr
+                                  else arrTargetState
 
-            let slice', env', fuel', sliceChanged =
-                reduceBinaryNode node (env', fuel' - 1) (fun s l -> ArraySlice(target', s, l)) start length
-            slice', env', fuel', (arrChanged && accepted) || sliceChanged
-        | Copy(arg) -> reduceUnaryNode node state Copy arg
+            let slice' = reduceBinaryNode state
+                             (fun s l -> ArraySlice(arrTargetState'.Current, s, l)) start length
+            let sliceResult = if isReductionSafe slice'.Env then slice' else state
+            { sliceResult with Changed = slice'.Changed || arrTargetState'.Changed }
+        | Copy(arg) -> reduceUnaryNode state Copy arg
         | Match(expr, tuples) ->
-            let match', env', fuel', changed =
-                reduceUnaryNode node state (fun e -> Match(e, tuples)) expr
-            let accepted = isFreezingState env'
-            match match'.Expr with
-            | Match(expr', tuples') when accepted ->
+            let reducedMatch = reduceUnaryNode state (fun e -> Match(e, tuples)) expr
+            let match' = if isReductionSafe reducedMatch.Env then reducedMatch
+                         else state
+            match match'.Current.Expr with
+            | Match(expr', tuples') ->
                 let caseLabels, caseVars, caseBodies = tuples' |> List.unzip3
-                let cases, env'', fuel'', tuplesChanged = reduceList caseBodies (env', fuel' - 1)
-                let acceptedTuples = isFreezingState env''
-                let cases, env'' =
-                    if acceptedTuples then (cases, env'') else (caseBodies, env')
-                let tuples'' = List.zip3 caseLabels caseVars cases
-                let rebuilt = { match' with Expr = Match(expr', tuples'') }
-                retryParentReduction rebuilt (env'', fuel'' - 1) (changed && accepted ||
-                                                                  tuplesChanged && acceptedTuples)
-            | _ -> match', env', fuel', changed
-        | _ -> node, env, fuel, false
+                let cases, casesState = reduceList caseBodies match'
+                let cases', casesState' = if isReductionSafe casesState.Env then (cases, casesState)
+                                          else (caseBodies, match')
+                let tuples'' = List.zip3 caseLabels caseVars cases'
+                let rebuiltNode = { match'.Current with Expr = Match(expr', tuples'') }
+                let rebuiltState = { match' with Current = rebuiltNode
+                                                 Changed = match'.Changed || casesState'.Changed }
+                retryParentReduction (match'.Changed || casesState'.Changed) rebuiltState
+            | _ -> reducedMatch
+        | _ -> { state with Changed = false }
 
 /// Reduce a node's single child and rebuild the parent node, retrying reduction if the child changed.
 and internal reduceUnaryNode (state: OptResult<'E, 'T>) (rebuilder: Node<'E, 'T> -> Expr<'E, 'T>)
