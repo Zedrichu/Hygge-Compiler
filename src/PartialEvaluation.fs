@@ -6,8 +6,6 @@ open AST
 let OPTIMIZATION_FUEL = 1000
 
 
-
-
 type internal OptResult<'E, 'T> = {
     /// Current expression being explored, possibly containing interpreter pointers.
     Current: Node<'E, 'T>
@@ -232,68 +230,77 @@ and internal partialEvalChildren (node: Node<'E, 'T>) (state: OptState<'E, 'T>) 
         | _ -> node, env, fuel, false
 
 /// Reduce a node's single child and rebuild the parent node, retrying reduction if the child changed.
-and internal reduceUnaryNode (node: Node<'E, 'T>) (state: OptState<'E, 'T>)
-    (rebuilder: Node<'E, 'T> -> Expr<'E, 'T>) (arg: Node<'E, 'T>) : OptResult<'E, 'T> =
-    let env, fuel = state
-    let arg', env', fuel', changed = partialEval arg (env, fuel - 1)
-    let accepted = isFreezingState env'
-    let arg', env' = if accepted then (arg', env') else (arg, env)
-    let rebuilt = { node with Expr = rebuilder arg' }
-    retryParentReduction rebuilt (env', fuel' - 1) (changed && accepted)
+and internal reduceUnaryNode (state: OptResult<'E, 'T>) (rebuilder: Node<'E, 'T> -> Expr<'E, 'T>)
+    (arg: Node<'E, 'T>) : OptResult<'E, 'T> =
+    let argState = { state with Current = arg; Changed = false }
+    let reducedArg = partialEval argState
+    if isReductionSafe reducedArg.Env then
+        let rebuiltParent = { state.Current with Expr = rebuilder reducedArg.Current }
+        let rebuiltState = { reducedArg with Current = rebuiltParent }
+        retryParentReduction reducedArg.Changed rebuiltState
+    else
+        { state with Fuel = reducedArg.Fuel; Changed = false }
 
 /// Reduce a node's two children and rebuild the parent node, retrying reduction if either child changed.
-and internal reduceBinaryNode (node: Node<'E, 'T>) (state: OptState<'E, 'T>)
+and internal reduceBinaryNode (state: OptResult<'E, 'T>)
     (rebuilder: Node<'E, 'T> -> Node<'E, 'T> -> Expr<'E, 'T>)
     (lhs: Node<'E, 'T>) (rhs: Node<'E, 'T>) : OptResult<'E, 'T> =
-    let env, fuel = state
-    let lhs', envL, fuelL, changedL = partialEval lhs (env, fuel - 1)
-    let acceptL = isFreezingState envL
-    let lhs', envR = if acceptL then (lhs', envL) else (lhs, env)
+    let lhsState = { state with Current = lhs; Changed = false }
+    let reducedLhs = partialEval lhsState
+    let lhsState' = if isReductionSafe reducedLhs.Env then reducedLhs
+                    else { lhsState with Fuel = reducedLhs.Fuel }
 
-    let rhs', envR', fuelR, changedR = partialEval rhs (envR, fuelL - 1)
-    let acceptR = isFreezingState envR'
-    let rhs', env' = if acceptR then (rhs', envR') else (rhs, envR)
-    let changed = (changedL && acceptL) || (changedR && acceptR)
-    let rebuilt = { node with Expr = rebuilder lhs' rhs' }
-    retryParentReduction rebuilt (env', fuelR - 1) changed
+    let rhsState = { lhsState' with Current = rhs; Changed = false }
+    let reducedRhs = partialEval rhsState
+    let rhsState' = if isReductionSafe reducedRhs.Env then reducedRhs
+                    else { rhsState with Fuel = reducedRhs.Fuel }
+
+    let childrenChanged = lhsState'.Changed || rhsState'.Changed
+    let rebuiltParent = { state.Current with Expr = rebuilder lhsState'.Current rhsState'.Current }
+    let rebuiltState = { rhsState' with Current = rebuiltParent; Changed = childrenChanged }
+    retryParentReduction childrenChanged rebuiltState
 
 /// Reduce a list of nodes and return the rebuilt list, the final environment, remaining fuel,
 /// and whether any child changed. No parent reduction is attempted here; the caller handles that.
-and internal reduceList (nodes: List<Node<'E, 'T>>) (state: OptState<'E, 'T>) :
-    List<Node<'E, 'T>> * Interpreter.RuntimeEnv<'E, 'T> * int * bool =
-    let env, fuel = state
-    if fuel <= 0 then nodes, env, fuel, false
+and internal reduceList (nodes: List<Node<'E, 'T>>) (state: OptResult<'E, 'T>)
+    : List<Node<'E, 'T>> * OptResult<'E, 'T> =
+    if state.Fuel <= 0 then nodes, { state with Changed = false }
     else
-        let loop (accNodes, accEnv, accFuel, accChanged) node =
-            let result, env', fuel', changed = partialEval node (accEnv, accFuel - 1)
-            (result :: accNodes, env', fuel', accChanged || changed)
-        let nodes', env', fuel', changed = List.fold loop ([], env, fuel, false) nodes
-        List.rev nodes', env', fuel', changed
+        let loop (accNodes, accState) node =
+            let elemState = { Current = node; Env = accState.Env
+                              Fuel = accState.Fuel; Changed = false }
+            let optResult = partialEval elemState
+            let result = if isReductionSafe optResult.Env then optResult
+                         else elemState
+            (result.Current :: accNodes, { result with Fuel = optResult.Fuel
+                                                       Changed = accState.Changed || result.Changed })
+        let nodes', state' = List.fold loop ([], { state with Changed = false }) nodes
+        List.rev nodes', state'
 
 /// Retry reduction at a rebuilt parent only if a child actually changed.
 /// If the parent reduces, resume the full traversal on its reduct; if it is
 /// still stuck, return it without revisiting the same children.
-and internal retryParentReduction (node: Node<'E, 'T>) (state: OptState<'E, 'T>)
-    (childrenChanged: bool) : OptResult<'E, 'T> =
-    let env, fuel = state
-    if not childrenChanged || fuel <= 0 then node, env, fuel, childrenChanged
+and internal retryParentReduction (childrenChanged: bool)
+    (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
+    if not childrenChanged || state.Fuel <= 0 then { state with Changed = false }
     else
-        match Interpreter.reduce env node with
-        | Some(env', reduced) when isFreezingState env' ->
-            let result, env', fuel', resumed = partialEval reduced (env, fuel - 1)
-            result, env', fuel', resumed || childrenChanged
+        // Guaranteed to change, otherwise it does not reduce and produces None.
+        match Interpreter.reduce state.Env state.Current with
+        | Some(env', reduced) when isReductionSafe env' ->
+            let reducedState = { Current = reduced; Env = env'
+                                 Fuel = state.Fuel - 1; Changed = true }
+            let optResult = partialEval reducedState
+            if isReductionSafe optResult.Env then { optResult with Changed = childrenChanged }
+            else reducedState
         | _ ->
-            node, env, fuel, childrenChanged
+            { state with Changed = false }
 
 /// Optimize the given typed AST by performing partial evaluation.
 let optimize (typedAst: Node<'E, 'T>): Node<'E, 'T> =
-    let env: Interpreter.RuntimeEnv<'E, 'T> = {
-        Reader = None
-        Printer = None
-        Mutables = Map.empty
-        Heap = Map.empty
-        PtrInfo = Map.empty
-    }
-    let result, _, lastFuel, _ = partialEval typedAst (env, OPTIMIZATION_FUEL)
-    Log.debug $"Partial evaluation optimization completed with %d{lastFuel} fuel remaining."
-    result
+    let env = INITIAL_ENV
+    let startState = { Current = typedAst; Env = env;
+                       Fuel = OPTIMIZATION_FUEL; Changed = false }
+    let result = partialEval startState
+    Log.debug $"Partial evaluated AST: {PrettyPrinter.prettyPrint result.Current} {result.Env}"
+    Log.debug $"Partial evaluation optimization completed with %d{result.Fuel} fuel remaining."
+    result.Current
