@@ -5,22 +5,63 @@ open AST
 [<Literal>]
 let OPTIMIZATION_FUEL = 1000
 
-type internal OptState<'E, 'T> = Interpreter.RuntimeEnv<'E, 'T> * int
-type internal OptResult<'E, 'T> = Node<'E, 'T> * Interpreter.RuntimeEnv<'E, 'T> * int * bool
 
-/// Whether the runtime environment has no I/O handlers or interpreter-only state.
-let internal isFreezingState (env: Interpreter.RuntimeEnv<'E, 'T>) =
-    Option.isNone env.Reader
-    && Option.isNone env.Printer
-    && Map.isEmpty env.Mutables
-    && Map.isEmpty env.Heap
-    && Map.isEmpty env.PtrInfo
+
+
+type internal OptResult<'E, 'T> = {
+    /// Current expression being explored, possibly containing interpreter pointers.
+    Current: Node<'E, 'T>
+
+    /// Current interpreter environment, used for further reductions.
+    Env: Interpreter.RuntimeEnv<'E, 'T>
+
+    /// Remaining fuel for further reductions. When it reaches zero, the optimization stops.
+    Fuel: int
+
+    /// Whether the current expression has changed since the last reduction.
+    Changed: bool
+}
+
+
+let internal INITIAL_ENV: Interpreter.RuntimeEnv<'E, 'T> = {
+    Reader = None
+    Printer = None
+    Mutables = Map.empty
+    Heap = Map.empty
+    PtrInfo = Map.empty
+}
+
 
 /// Whether the node is a simple value that does not need further reduction.
 let internal isSimpleValue (node: Node<'E, 'T>) =
     match node.Expr with
     | Lambda _ -> false
     | _ -> Interpreter.isValue node
+
+
+/// Whether the runtime environment has no I/O handlers, allowing safe reduction of expressions.
+let internal isPreservingIO(env: Interpreter.RuntimeEnv<'E, 'T>) =
+    Option.isNone env.Reader && Option.isNone env.Printer
+
+
+/// Whether the runtime environment allows for pointer instances and pointer
+/// operations, which cannot be safely reduced with partial evaluation.
+/// Negating it gives a simple (naive) way to ensure no pointer instances are included in the AST.
+let internal admitsPointer (env: Interpreter.RuntimeEnv<'E, 'T>) =
+    not (Map.isEmpty env.Heap && Map.isEmpty env.PtrInfo)
+
+
+/// Whether the runtime environment allows for mutable variables, which
+/// cannot be naively and safely reduced with partial evaluation.
+/// Negating it gives a simple (naive) way to ensure no mutable variables are included in the AST.
+let internal admitsMutables (env: Interpreter.RuntimeEnv<'E, 'T>) =
+    not (Map.isEmpty env.Mutables)
+
+
+/// Whether the runtime environment has no I/O handlers and no heap allocations.
+/// Simple (naive) way to ensure no pointer instances are included in the AST.
+let internal isReductionSafe (env: Interpreter.RuntimeEnv<'E, 'T>) =
+    (isPreservingIO env) && not (admitsPointer env) && not (admitsMutables env)
 
 /// Reduce a node and recursively process the result, or visit its children if stuck.
 /// Main partial evaluation function / loop to Reduce Expressions and Subexpressions.
@@ -34,18 +75,21 @@ let internal isSimpleValue (node: Node<'E, 'T>) =
 /// 4. If reduction fails or the environment is unsafe, recursively
 ///     reduce / optimize the node's children expressions.
 /// 5. Retry the rebuilt parent only when its children changed, avoiding repeated traversal.
-let rec internal partialEval (node: Node<'E, 'T>) (state: OptState<'E, 'T>) : OptResult<'E, 'T> =
-    let env, fuel = state
-    if fuel <= 0 then node, env, fuel, false
+let rec internal partialEval (state: OptResult<'E, 'T>) : OptResult<'E, 'T> =
+    let node, env, fuel = state.Current, state.Env, state.Fuel
+    if state.Fuel <= 0 then state
     else
+        // Guaranteed to change, otherwise it does not reduce and produces None.
         match Interpreter.reduce env node with
-        | Some(env', reduced) when isFreezingState env' ->
-            let result, env'', fuel'', _ = partialEval reduced (env', fuel - 1)
-            result, env'', fuel'', true
-        | None when isSimpleValue node ->
-            node, env, fuel, false
+        | Some(env', reduced) when isReductionSafe env' ->
+            let reducedState = { Current = reduced; Env = env';
+                                 Fuel = fuel - 1; Changed = true }
+            partialEval reducedState
+        | None when isSimpleValue node -> state
         | _ ->
-            partialEvalChildren node (env, fuel - 1)
+            let optResult = partialEvalChildren { state with Fuel = fuel - 1 }
+            if (isReductionSafe optResult.Env) then optResult
+            else { state with Fuel = optResult.Fuel }
 
 and internal partialEvalChildren (node: Node<'E, 'T>) (state: OptState<'E, 'T>) : OptResult<'E, 'T> =
     let env, fuel = state
