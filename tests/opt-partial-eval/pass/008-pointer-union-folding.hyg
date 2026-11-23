@@ -3,7 +3,7 @@ type Optional = union {
   None: unit
 };
 
-let x: Optional = Some{40};
+let x: Optional = Some{40 + 2};
 let res: int =
   match x with {
     Some{y} -> y + 2;

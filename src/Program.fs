@@ -189,7 +189,6 @@ let internal generateAsm (filename: string)
                 if List.contains PartialEvaluation optPasses then
                     Log.debug $"Performing partial evaluation on the typed AST"
                     let tast = PartialEvaluation.optimize tast
-                    Log.debug $"%s{PrettyPrinter.prettyPrint tast}"
                     Log.info "Partial evaluation optimization succeeded."
                     tast
                 else
