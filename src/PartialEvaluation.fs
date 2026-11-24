@@ -49,17 +49,10 @@ let internal admitsPointer (env: Interpreter.RuntimeEnv<'E, 'T>) =
     not (Map.isEmpty env.Heap && Map.isEmpty env.PtrInfo)
 
 
-/// Whether the runtime environment allows for mutable variables, which
-/// cannot be naively and safely reduced with partial evaluation.
-/// Negating it gives a simple (naive) way to ensure no mutable variables are included in the AST.
-let internal admitsMutables (env: Interpreter.RuntimeEnv<'E, 'T>) =
-    not (Map.isEmpty env.Mutables)
-
-
 /// Whether the runtime environment has no I/O handlers and no heap allocations.
 /// Simple (naive) way to ensure no pointer instances are included in the AST.
 let internal isReductionSafe (env: Interpreter.RuntimeEnv<'E, 'T>) =
-    (isPreservingIO env) && not (admitsPointer env) && not (admitsMutables env)
+    (isPreservingIO env) && not (admitsPointer env)
 
 
 /// Accept a reduction result if it is safe, otherwise fallback to the previous state with the remaining fuel.
@@ -69,7 +62,7 @@ let internal acceptReduction (fallback: OptResult<'E, 'T>)
     else { fallback with Fuel = reduct.Fuel }
 
 
-/// Reduce a node and recursively process the result, or Letvisit its children if stuck.
+/// Reduce a node and recursively process the result, or visit its children if stuck.
 /// Main partial evaluation function / loop to Reduce Expressions and Subexpressions.
 /// The fuel parameter is used to limit the number of reductions performed, to avoid infinite loops.
 /// Loop flow:
@@ -191,16 +184,51 @@ and internal partialEvalChildren (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
             let initState = { state with Current = init; Changed = false }
             let init' = acceptReduction initState (partialEval initState)
 
-            let scopeState = { init' with Current = scope; Changed = false }
+            let prepEnv =
+                match Interpreter.isValue init'.Current with
+                | true -> { init'.Env with Mutables = Map.add name init'.Current init'.Env.Mutables }
+                | false -> init'.Env
+
+            let scopeState = { init' with Current = scope; Changed = false; Env = prepEnv }
             let scope' = acceptReduction scopeState (partialEval scopeState)
 
-            let rebuilt = { node with Expr = LetMut(name, init'.Current, scope'.Current) }
+            let finalBindValue =
+                Map.tryFind name scope'.Env.Mutables
+                |> Option.defaultValue init'.Current
+
+            let rebuilt = { node with Expr = LetMut(name, finalBindValue, scope'.Current) }
+            // Restore the original mutable binding from the scope surrounding the mutable declaration.
+            // If outer value bound value exists, restore it; otherwise remove the binding from the mutables map.
+            let restoredBinding =
+                match Map.tryFind name init'.Env.Mutables with
+                | Some vl   -> scope'.Env.Mutables |> Map.add name vl
+                | None      -> scope'.Env.Mutables |> Map.remove name
             let rebuiltState = { scope' with Current = rebuilt
+                                             Env.Mutables = restoredBinding;
                                              Changed = init'.Changed || scope'.Changed }
             retryParentReduction (init'.Changed || scope'.Changed) rebuiltState
         | Assign(target, value) ->
-            let targetState = { state with Current = target; Changed = false }
-            let target' = acceptReduction targetState (partialEval targetState)
+            let target' =
+                let targetState = { state with Current = target; Changed = false }
+                match target.Expr with
+                | Var _ -> targetState
+                | ArrayElem(arr, index) ->
+                    let arrTargetState = { targetState with Current = arr; Changed = false }
+                    let arrTarget' = acceptReduction arrTargetState (partialEval arrTargetState)
+
+                    let indexState = { arrTarget' with Current = index; Changed = false }
+                    let index' = acceptReduction indexState (partialEval indexState)
+
+                    let rebuiltTarget = { target with Expr = ArrayElem(arrTarget'.Current, index'.Current) }
+                    { index' with Current = rebuiltTarget
+                                  Changed = arrTarget'.Changed || index'.Changed }
+                | FieldSelect(structTarget, field) ->
+                    let structTargetState = { targetState with Current = structTarget; Changed = false }
+                    let structTarget' = acceptReduction structTargetState (partialEval structTargetState)
+
+                    let rebuiltTarget = { target with Expr = FieldSelect(structTarget'.Current, field) }
+                    { structTarget' with Current = rebuiltTarget }
+                | _ -> failwith "Invalid assignment target in partial evaluation optimisation."
 
             let valueState = { target' with Current = value; Changed = false }
             let value' = acceptReduction valueState (partialEval valueState)
