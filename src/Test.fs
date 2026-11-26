@@ -97,6 +97,35 @@ let internal testPeepholeOptimisedCodegen (file: string) (expected: int) =
                                         + $"got %d{exit} (%s{explainExit})")
 
 
+let internal testPartialEvalCodegen (file: string) (expected: int) =
+    match (Util.parseFile file) with
+    | Error(e) -> failwith $"Parsing failed: %s{e}"
+    | Ok(ast) ->
+        match (Typechecker.typecheck ast) with
+        | Error(es) -> failwith $"Typing failed: %s{formatErrors es}"
+        | Ok(tast) ->
+            let opt = PartialEvaluation.optimize tast
+            let anf = ANF.transform opt
+            let asm = ANFRISCVCodegen.codegen anf 3u
+            let explainExpected = RARS.explainExitCode expected
+            let exit = RARS.launchOpt (asm.ToString()) false true
+            let explainExit = RARS.explainExitCode exit
+            Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
+                                        + $"got %d{exit} (%s{explainExit})")
+
+
+let internal testPartialEvalRetainsLoop (file: string) =
+    match (Util.parseFile file) with
+    | Error(e) -> failwith $"Parsing failed: %s{e}"
+    | Ok(ast) ->
+        match (Typechecker.typecheck ast) with
+        | Error(es) -> failwith $"Typing failed: %s{formatErrors es}"
+        | Ok(tast) ->
+            let optimized = PartialEvaluation.optimize tast
+            Expect.isTrue (PartialEvaluation.containsLoop optimized)
+                           "A loop that exceeds optimization fuel should remain residual"
+
+
 /// Compile a source file after transforming it into ANF, and run the resulting
 /// assembly code on RARS, checking whether its return code matches the expected
 /// one. For this test, the ANF-based compilation uses just 3 registers.
@@ -205,6 +234,15 @@ let tests = testList "tests" [
             testPeepholeOptimisedCodegen file 0
         <| fun file ->
             testPeepholeOptimisedCodegen file RISCVCodegen.assertExitCode
+    createTestList "opt-partial-eval"
+        <| fun file ->
+            testPartialEvalCodegen file 0
+        <| fun file ->
+            testPartialEvalCodegen file RISCVCodegen.assertExitCode
+    testList "opt-partial-eval-residual" [
+        testCase "true loop fuel exhaustion" <| fun _ ->
+            testPartialEvalRetainsLoop "tests/opt-partial-eval/residual/true-loop-fuel-exhaustion.hyg"
+    ]
 ]
 
 
