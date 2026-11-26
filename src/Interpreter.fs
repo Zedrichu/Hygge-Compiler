@@ -331,13 +331,13 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
             | IntVal(v) -> printer $"%d{v}"; reductum
             | FloatVal(v) -> printer $"%f{v}"; reductum
             | StringVal(v) -> printer $"%s{v}"; reductum
-            | Lambda(args,_) -> 
+            | Lambda(args,_) ->
                 let argsStr = String.concat ", " (List.map (fun (argName, _) -> $"%s{argName}") args)
                 printer $"Lambda({argsStr})"; reductum
             | Pointer(addr) ->
                 match (env.PtrInfo.TryFind addr) with
                 | Some(fields) ->
-                    let nodes = 
+                    let nodes =
                         match fields with
                         | ["~length"; "~data"] ->
                             // Special case for arrays [print as 'Array{ length: 10 }']
@@ -348,7 +348,7 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
                             [{ node with Expr = Print({ node with Expr = StringVal("struct { ") }) }] @
                             (List.mapi (fun i field ->
                                 // Add quotes around string values
-                                let strVals = 
+                                let strVals =
                                     match (env.Heap.TryFind (addr + (uint i))) with
                                     | Some(fieldNode) when (match fieldNode.Expr with StringVal _ -> true | _ -> false) ->
                                         $"{field} = \"", "\"; "

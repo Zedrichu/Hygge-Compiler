@@ -1,0 +1,6 @@
+let n = readInt();
+let mutable i = 0;
+while i < n do {
+    i <- i + (2 * 1)
+};
+println(i)

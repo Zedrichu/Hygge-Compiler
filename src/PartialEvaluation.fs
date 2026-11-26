@@ -37,6 +37,111 @@ let internal isSimpleValue (node: Node<'E, 'T>) =
     | _ -> Interpreter.isValue node
 
 
+/// Whether the AST node and any of its descendants contain a pointer, which would make it
+/// unsafe to reduce with partial evaluation.
+let rec internal containsPointer (node: Node<'E, 'T>) =
+    match node.Expr with
+    | Pointer _ -> true
+    | Add (lhs, rhs)
+    | Sub (lhs, rhs)
+    | Mult (lhs, rhs)
+    | Div (lhs, rhs)
+    | Mod (lhs, rhs)
+    | Min (lhs, rhs)
+    | Max (lhs, rhs)
+    | And (lhs, rhs)
+    | Or (lhs, rhs)
+    | Eq (lhs, rhs)
+    | Less (lhs, rhs)
+    | LessEq (lhs, rhs)
+    | Greater (lhs, rhs)
+    | GreaterEq (lhs, rhs) -> containsPointer lhs || containsPointer rhs
+    | Not arg
+    | Sqrt arg
+    | Print arg
+    | PrintLn arg
+    | Assertion arg
+    | Ascription (_, arg) -> containsPointer arg
+    | If (cond, ifTrue, ifFalse) -> containsPointer cond ||
+                                    containsPointer ifTrue || containsPointer ifFalse
+    | Seq nodes -> List.exists containsPointer nodes
+    | Type (_, _, scope) -> containsPointer scope
+    | Let(_, init, scope) -> containsPointer init || containsPointer scope
+    | LetT(_, _, init, scope) -> containsPointer init || containsPointer scope
+    | LetRec(_, _, init, scope) -> containsPointer init || containsPointer scope
+    | LetMut(_, init, scope) -> containsPointer init || containsPointer scope
+    | Assign(target, value) -> containsPointer target || containsPointer value
+    | While(cond, body) -> containsPointer cond || containsPointer body
+    | DoWhile(body, cond) -> containsPointer body || containsPointer cond
+    | Lambda (_, body) -> containsPointer body
+    | Application (func, args) -> containsPointer func || List.exists containsPointer args
+    | StructCons fields -> List.exists (fun (_, child) -> containsPointer child) fields
+    | FieldSelect (target, _) -> containsPointer target
+    | ArrayCons (length, init) -> containsPointer length || containsPointer init
+    | ArrayElem (target, index) -> containsPointer target || containsPointer index
+    | ArrayLength target -> containsPointer target
+    | ArraySlice (target, start, length) -> containsPointer target ||
+                                            containsPointer start ||
+                                            containsPointer length
+    | Copy arg -> containsPointer arg
+    | UnionCons (_, cons) -> containsPointer cons
+    | Match (expr, tuples) -> containsPointer expr ||
+                              List.exists (fun (_, _, body) -> containsPointer body) tuples
+    | _ -> false
+
+
+/// Whether the AST node and any of its descendants contain a loop, which would make it possibly
+/// unsafe for unrolling with the Interpreter's reduction function.
+let rec internal containsLoop (node: Node<'E, 'T>) =
+    match node.Expr with
+    | While _ -> true
+    | DoWhile _ -> true
+    | Add (lhs, rhs)
+    | Sub (lhs, rhs)
+    | Mult (lhs, rhs)
+    | Div (lhs, rhs)
+    | Mod (lhs, rhs)
+    | Min (lhs, rhs)
+    | Max (lhs, rhs)
+    | And (lhs, rhs)
+    | Or (lhs, rhs)
+    | Eq (lhs, rhs)
+    | Less (lhs, rhs)
+    | LessEq (lhs, rhs)
+    | Greater (lhs, rhs)
+    | GreaterEq (lhs, rhs) -> containsLoop lhs || containsLoop rhs
+    | Not arg
+    | Sqrt arg
+    | Print arg
+    | PrintLn arg
+    | Assertion arg
+    | Ascription (_, arg) -> containsLoop arg
+    | If (cond, ifTrue, ifFalse) -> containsLoop cond ||
+                                    containsLoop ifTrue || containsLoop ifFalse
+    | Seq nodes -> List.exists containsLoop nodes
+    | Type (_, _, scope) -> containsLoop scope
+    | Let(_, init, scope) -> containsLoop init || containsLoop scope
+    | LetT(_, _, init, scope) -> containsLoop init || containsLoop scope
+    | LetRec(_, _, init, scope) -> containsLoop init || containsLoop scope
+    | LetMut(_, init, scope) -> containsLoop init || containsLoop scope
+    | Assign(target, value) -> containsLoop target || containsLoop value
+    | Lambda (_, body) -> containsLoop body
+    | Application (func, args) -> containsLoop func || List.exists containsLoop args
+    | StructCons fields -> List.exists (fun (_, child) -> containsLoop child) fields
+    | FieldSelect (target, _) -> containsLoop target
+    | ArrayCons (length, init) -> containsLoop length || containsLoop init
+    | ArrayElem (target, index) -> containsLoop target || containsLoop index
+    | ArrayLength target -> containsLoop target
+    | ArraySlice (target, start, length) -> containsLoop target ||
+                                            containsLoop start ||
+                                            containsLoop length
+    | Copy arg -> containsLoop arg
+    | UnionCons (_, cons) -> containsLoop cons
+    | Match (expr, tuples) -> containsLoop expr ||
+                              List.exists (fun (_, _, body) -> containsLoop body) tuples
+    | _ -> false
+
+
 /// Whether the runtime environment has no I/O handlers, allowing safe reduction of expressions.
 let internal isPreservingIO(env: Interpreter.RuntimeEnv<'E, 'T>) =
     Option.isNone env.Reader && Option.isNone env.Printer
@@ -53,6 +158,11 @@ let internal admitsPointer (env: Interpreter.RuntimeEnv<'E, 'T>) =
 /// Simple (naive) way to ensure no pointer instances are included in the AST.
 let internal isReductionSafe (env: Interpreter.RuntimeEnv<'E, 'T>) =
     (isPreservingIO env) && not (admitsPointer env)
+
+
+/// Whether the current state is a static candidate that was safely simulated to a reduced value.
+let internal isStaticCandidate (state: OptResult<'E, 'T>) =
+    isReductionSafe state.Env && isSimpleValue state.Current
 
 
 /// Accept a reduction result if it is safe, otherwise fallback to the previous state with the remaining fuel.
@@ -78,16 +188,21 @@ let rec internal partialEval (state: OptResult<'E, 'T>) : OptResult<'E, 'T> =
     let node, env, fuel = state.Current, state.Env, state.Fuel
     if state.Fuel <= 0 then state
     else
-        // Guaranteed to change, otherwise it does not reduce and produces None.
-        match Interpreter.reduce env node with
-        | Some(env', reduced) when isReductionSafe env' ->
-            let reducedState = { Current = reduced; Env = env';
-                                 Fuel = fuel - 1; Changed = true }
-            partialEval reducedState
-        | None when isSimpleValue node -> state
-        | _ ->
+        if containsLoop node then
+            // Avoid unrolling potentially dynamic loops, which may lead to partial simulation.
             let optResult = partialEvalChildren { state with Fuel = fuel - 1 }
             acceptReduction state optResult
+        else
+            // Guaranteed to change, otherwise it does not reduce and produces None.
+            match Interpreter.reduce env node with
+            | Some(env', reduced) when isReductionSafe env' ->
+                let reducedState = { Current = reduced; Env = env';
+                                     Fuel = fuel - 1; Changed = true }
+                partialEval reducedState
+            | None when isSimpleValue node -> state
+            | _ ->
+                let optResult = partialEvalChildren { state with Fuel = fuel - 1 }
+                acceptReduction state optResult
 
 and internal partialEvalChildren (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
     let node, env, fuel = state.Current, state.Env, state.Fuel
@@ -237,6 +352,24 @@ and internal partialEvalChildren (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
             let rebuiltState = { value' with Current = rebuilt
                                              Changed = target'.Changed || value'.Changed }
             retryParentReduction (target'.Changed || value'.Changed) rebuiltState
+
+        | While(cond, body) ->
+            // Speculatively unroll only when each iteration is statically simulatable. Avoid
+            // unrolling potentially dynamic loops through the Interpreter reduction.
+            let candidateState = { state with Current = node; Changed = false }
+            match tryUnrollWhile candidateState cond body with
+            | Some unrolled, _ -> unrolled
+            | None, remFuel ->
+                residualizeLoop node cond body (fun c b -> While(c, b)) { state with Fuel = remFuel }
+        | DoWhile(body, cond) ->
+            // A do-while executes its body before testing the condition. Speculatively unroll only
+            // when each iteration is statically simulatable, without the Interpreter reduction.
+            let candidateState = { state with Current = node; Changed = false }
+            match tryUnrollDoWhile candidateState cond body with
+            | Some unrolled, _ -> unrolled
+            | None, remFuel ->
+                residualizeLoop node cond body (fun c b -> DoWhile(b, c)) { state with Fuel = remFuel }
+
         | Lambda(args, body) -> reduceUnaryNode state (fun b -> Lambda(args, b)) body
         | Application(func, args) ->
             let funcState = { state with Current = func; Changed = false }
@@ -250,6 +383,7 @@ and internal partialEvalChildren (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
             let rebuiltState = { argsState with Current = rebuilt
                                                 Changed = func'.Changed || argsState.Changed }
             retryParentReduction (func'.Changed || argsState.Changed) rebuiltState
+
         | StructCons fields ->
             let fieldNames, fieldChildren = fields |> List.unzip
             let fieldsChildren', state' = reduceList fieldChildren state
@@ -346,15 +480,91 @@ and internal retryParentReduction (childrenChanged: bool)
     (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
     if not childrenChanged || state.Fuel <= 0 then { state with Changed = false }
     else
-        // Guaranteed to change, otherwise it does not reduce and produces None.
-        match Interpreter.reduce state.Env state.Current with
-        | Some(env', reduced) when isReductionSafe env' ->
-            let reducedState = { Current = reduced; Env = env'
-                                 Fuel = state.Fuel - 1; Changed = true }
-            let optResult = partialEval reducedState
-            acceptReduction reducedState { optResult with Changed = childrenChanged }
-        | _ ->
-            { state with Changed = false }
+        // If the parent node contains a loop, we need to be careful about unrolling it.
+        if containsLoop state.Current then
+            // Avoid unrolling potentially dynamic loops, which may lead to partial simulation.
+            { state with Changed = childrenChanged }
+        else
+            // Guaranteed to change, otherwise it does not reduce and produces None.
+            match Interpreter.reduce state.Env state.Current with
+            | Some(env', reduced) when isReductionSafe env' ->
+                let reducedState = { Current = reduced; Env = env'
+                                     Fuel = state.Fuel - 1; Changed = true }
+                let optResult = partialEval reducedState
+                acceptReduction reducedState { optResult with Changed = childrenChanged }
+            | _ ->
+                { state with Changed = false }
+
+and internal residualizeLoop (node: Node<'E, 'T>) (cond: Node<'E, 'T>) (body: Node<'E, 'T>)
+    (rebuilder) (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
+    // Perform partial reductions in immutable environment to avoid substituting
+    // mutable values into the residual condition of the loop.
+    let analysisEnv = { state.Env with Mutables = Map.empty }
+
+    let condState = { state with Env = analysisEnv; Current = cond; Changed = false }
+    let cond' = acceptReduction condState (partialEval condState)
+
+    let bodyState = { cond' with Env = analysisEnv; Current = body; Changed = false }
+    let body' = acceptReduction bodyState (partialEval bodyState)
+
+    let residualLoop = { node with Expr = rebuilder cond'.Current body'.Current }
+    { Current = residualLoop; Env = analysisEnv; Fuel = body'.Fuel
+      Changed = cond'.Changed || body'.Changed }
+
+/// Attempt to unroll a loop if it is safe to do so, returning None if simulation to loop exit is not possible.
+and internal tryUnrollWhile (original: OptResult<'E, 'T>) (condition: Node<'E, 'T>)
+    (body: Node<'E, 'T>): OptResult<'E, 'T> option * int =
+    let rec loop candidate =
+        if candidate.Fuel <= 0 then None, candidate.Fuel
+        else
+            // Explicitly charge fuel for the condition check.
+            let condState = { candidate with Current = condition; Changed = false
+                                             Fuel = candidate.Fuel - 1 }
+            let cond' = acceptReduction condState (partialEval condState)
+
+            match cond'.Current.Expr with
+            | BoolVal true when isReductionSafe cond'.Env ->
+                let bodyState = { cond' with Current = body; Changed = false }
+                let body' = acceptReduction bodyState (partialEval bodyState)
+
+                if isStaticCandidate body' then
+                    // Keep unrolled Env and Fuel for next iteration, but unravel
+                    // from original condition node in the loop.
+                    loop { body' with Current = original.Current; Changed = false }
+                else
+                    None, body'.Fuel
+            | BoolVal false when isReductionSafe cond'.Env ->
+                let rebuilt = { original.Current with Expr = UnitVal }
+                Some { cond' with Current = rebuilt; Changed = true }, cond'.Fuel
+            | _ -> None, cond'.Fuel
+    loop original
+
+and internal tryUnrollDoWhile (original: OptResult<'E, 'T>) (condition: Node<'E, 'T>)
+    (body: Node<'E, 'T>): OptResult<'E, 'T> option * int =
+    let rec loop candidate =
+        if candidate.Fuel <= 0 then None, candidate.Fuel
+        else
+            // Explicitly charge fuel for the bare minimum body execution.
+            let bodyState = { candidate with Current = body; Changed = false }
+            let body' = acceptReduction bodyState (partialEval bodyState)
+
+            if isStaticCandidate body' then
+                let condState = { body' with Current = condition; Changed = false
+                                             Fuel = body'.Fuel - 1 }
+                let cond' = acceptReduction condState (partialEval condState)
+
+                match cond'.Current.Expr with
+                | BoolVal true when isReductionSafe cond'.Env ->
+                    // Keep unrolled Env and Fuel for next iteration, but unravel
+                    // from original condition node in the loop.
+                    loop { cond' with Current = original.Current; Changed = false }
+                | BoolVal false when isReductionSafe cond'.Env ->
+                    Some body', cond'.Fuel
+                | _ -> None, cond'.Fuel
+            else
+                None, body'.Fuel
+    loop original
+
 
 /// Optimize the given typed AST by performing partial evaluation.
 let optimize (typedAst: Node<'E, 'T>): Node<'E, 'T> =

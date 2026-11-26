@@ -1,0 +1,7 @@
+let mutable i = 0;
+let result = do {
+    i <- i + 1;
+    i
+} while i < 1;
+println(result);
+println(i)
