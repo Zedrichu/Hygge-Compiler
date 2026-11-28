@@ -1,0 +1,6 @@
+let mutable x = 1;
+let increment: () -> int = fun() -> {
+    x <- x + 1
+};
+increment();
+println(x)

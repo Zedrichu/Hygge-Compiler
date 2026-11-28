@@ -134,6 +134,26 @@ let internal testPartialEvalRetainsLoop (file: string) =
             Expect.isTrue (PartialEvaluation.containsLoop optimized)
                            "A loop that exceeds optimization fuel should remain residual"
 
+let internal testPartialEvalPreservesCapturedMutable (file: string) =
+    match (Util.parseFile file) with
+    | Error(e) -> failwith $"Parsing failed: %s{e}"
+    | Ok(ast) ->
+        match (Typechecker.typecheck ast) with
+        | Error(es) -> failwith $"Typing failed: %s{formatErrors es}"
+        | Ok(tast) ->
+            let optimized = PartialEvaluation.optimize tast
+            Expect.isTrue (PartialEvaluation.containsCapturedMutable optimized)
+                           "Captured mutable binding should remain in the optimized AST"
+            Expect.isFalse (PartialEvaluation.containsPointer optimized)
+                            "Optimized AST must not contain interpreter pointers"
+            Expect.equal (PrettyPrinter.prettyPrint optimized) (PrettyPrinter.prettyPrint tast)
+                        "Captured mutable program should be preserved without promotion"
+
+            // Typed-AST codegen supports captured mutable closures; ANF codegen lacks closure conversion.
+            let asm = RISCVCodegen.codegen optimized
+            let exit = RARS.launchOptWithInput (asm.ToString()) false true (stdinForTestFile file)
+            Expect.equal exit 0 "Preserved captured mutable program should compile and run"
+
 let internal testPartialEvalRetainsLoopAndRuns (file: string) =
     match (Util.parseFile file) with
     | Error(e) -> failwith $"Parsing failed: %s{e}"

@@ -1,0 +1,11 @@
+let mutable total = 0;
+
+rec fun sum(n: int): int =
+  if n = 0 then total
+  else {
+    total <- total + n;
+    sum(n - 1)
+  };
+
+println(sum(4));
+println(total)

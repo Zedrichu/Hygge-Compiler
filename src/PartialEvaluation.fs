@@ -25,6 +25,7 @@ type LoopBodyEffects =
     | TrackedLocalWrites of Set<string>
     | UnmodeledEffects
 
+
 let internal INITIAL_ENV: Interpreter.RuntimeEnv<'E, 'T> = {
     Reader = None
     Printer = None
@@ -158,6 +159,67 @@ let rec internal containsPointer (node: Node<'E, 'T>) =
     | _ -> false
 
 
+/// Whether the AST node and any of its descendants contain a captured mutable variable.
+/// Avoid exposing heap-promotion intermediates to partial evaluation.
+let rec internal containsCapturedMutable (node: Node<'E, 'T>) =
+    match node.Expr with
+    | LetMut(name, init, scope) ->
+        let captured = ASTUtil.capturedVars scope |> Set.contains name
+        captured || containsCapturedMutable init || containsCapturedMutable scope
+    | Add (lhs, rhs)
+    | Sub (lhs, rhs)
+    | Mult (lhs, rhs)
+    | Div (lhs, rhs)
+    | Mod (lhs, rhs)
+    | Min (lhs, rhs)
+    | Max (lhs, rhs)
+    | And (lhs, rhs)
+    | Or (lhs, rhs)
+    | Eq (lhs, rhs)
+    | Less (lhs, rhs)
+    | LessEq (lhs, rhs)
+    | Greater (lhs, rhs)
+    | GreaterEq (lhs, rhs) -> containsCapturedMutable lhs || containsCapturedMutable rhs
+    | Not arg
+    | Sqrt arg
+    | Print arg
+    | PrintLn arg
+    | Assertion arg
+    | Ascription (_, arg) -> containsCapturedMutable arg
+    | If(condition, ifTrue, ifFalse) -> containsCapturedMutable condition ||
+                                        containsCapturedMutable ifTrue ||
+                                        containsCapturedMutable ifFalse
+    | Seq nodes -> List.exists containsCapturedMutable nodes
+    | Type (_, _, scope) -> containsCapturedMutable scope
+    | Let(_, init, scope)
+    | LetT(_, _, init, scope)
+    | LetRec(_, _, init, scope) ->
+        containsCapturedMutable init || containsCapturedMutable scope
+    | Assign(target, value) ->
+        containsCapturedMutable target || containsCapturedMutable value
+    | While(cond, body)
+    | DoWhile(body, cond) -> containsCapturedMutable cond || containsCapturedMutable body
+    | Lambda (_, body) -> containsCapturedMutable body
+    | Application (func, args) ->
+        containsCapturedMutable func || List.exists containsCapturedMutable args
+    | StructCons fields -> List.exists (fun (_, child) -> containsCapturedMutable child) fields
+    | FieldSelect (target, _) -> containsCapturedMutable target
+    | ArrayCons (length, init) -> containsCapturedMutable length || containsCapturedMutable init
+    | ArrayElem (target, index) ->
+        containsCapturedMutable target || containsCapturedMutable index
+    | ArrayLength target -> containsCapturedMutable target
+    | ArraySlice (target, start, length) ->
+        containsCapturedMutable target ||
+        containsCapturedMutable start ||
+        containsCapturedMutable length
+    | Copy arg -> containsCapturedMutable arg
+    | UnionCons (_, cons) -> containsCapturedMutable cons
+    | Match (expr, tuples) ->
+        containsCapturedMutable expr ||
+        List.exists (fun (_, _, body) -> containsCapturedMutable body) tuples
+    | _ -> false
+
+
 /// Whether the AST node and any of its descendants contain a loop, which would make it possibly
 /// unsafe for unrolling with the Interpreter's reduction function.
 let rec internal containsLoop (node: Node<'E, 'T>) =
@@ -254,7 +316,8 @@ let internal acceptReduction (fallback: OptResult<'E, 'T>)
 /// 5. Retry the rebuilt parent only when its children changed, avoiding repeated traversal.
 let rec internal partialEval (state: OptResult<'E, 'T>) : OptResult<'E, 'T> =
     let node, env, fuel = state.Current, state.Env, state.Fuel
-    if state.Fuel <= 0 then state
+    let capturedMutableGuard = containsCapturedMutable node
+    if state.Fuel <= 0 || capturedMutableGuard then state
     else
         if containsLoop node then
             // Avoid unrolling potentially dynamic loops, which may lead to partial simulation.
