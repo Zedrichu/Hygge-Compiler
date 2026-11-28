@@ -134,6 +134,32 @@ let internal testPartialEvalRetainsLoop (file: string) =
             Expect.isTrue (PartialEvaluation.containsLoop optimized)
                            "A loop that exceeds optimization fuel should remain residual"
 
+let internal testPartialEvalRetainsLoopAndRuns (file: string) =
+    match (Util.parseFile file) with
+    | Error(e) -> failwith $"Parsing failed: %s{e}"
+    | Ok(ast) ->
+        match (Typechecker.typecheck ast) with
+        | Error(es) -> failwith $"Typing failed: %s{formatErrors es}"
+        | Ok(tast) ->
+            let optimized = PartialEvaluation.optimize tast
+            Expect.isTrue (PartialEvaluation.containsLoop optimized)
+                           "A loop with unmodeled effects should remain residual"
+            let anf = ANF.transform optimized
+            let asm = ANFRISCVCodegen.codegen anf 3u
+            let exit = RARS.launchOptWithInput (asm.ToString()) false true (stdinForTestFile file)
+            Expect.equal exit 0 "Residual loop should preserve runtime behavior"
+
+let internal testPartialEvalUnrollsLoop (file: string) =
+    match (Util.parseFile file) with
+    | Error(e) -> failwith $"Parsing failed: %s{e}"
+    | Ok(ast) ->
+        match (Typechecker.typecheck ast) with
+        | Error(es) -> failwith $"Typing failed: %s{formatErrors es}"
+        | Ok(tast) ->
+            let optimized = PartialEvaluation.optimize tast
+            Expect.isFalse (PartialEvaluation.containsLoop optimized)
+                            "A statically bounded loop should be fully unrolled"
+
 
 /// Compile a source file after transforming it into ANF, and run the resulting
 /// assembly code on RARS, checking whether its return code matches the expected
@@ -251,6 +277,28 @@ let tests = testList "tests" [
     testList "opt-partial-eval-residual" [
         testCase "true loop fuel exhaustion" <| fun _ ->
             testPartialEvalRetainsLoop "tests/opt-partial-eval/residual/true-loop-fuel-exhaustion.hyg"
+        testCase "print in loop body" <| fun _ ->
+            testPartialEvalRetainsLoopAndRuns "tests/opt-partial-eval/residual/032-print-in-loop-body.hyg"
+        testCase "allocation in loop body" <| fun _ ->
+            testPartialEvalRetainsLoopAndRuns "tests/opt-partial-eval/residual/033-allocation-in-loop-body.hyg"
+        testCase "effectful loop condition" <| fun _ ->
+            testPartialEvalRetainsLoopAndRuns "tests/opt-partial-eval/residual/035-effectful-loop-condition.hyg"
+    ]
+    testList "opt-partial-eval-static-loops" [
+        testCase "tracked local while update" <| fun _ ->
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/031-tracked-local-while-update.hyg"
+        testCase "loop-local mutable assignment" <| fun _ ->
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/034-local-mutable-assignment-in-loop.hyg"
+        testCase "do-while final body value" <| fun _ ->
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/036-do-while-final-body-value.hyg"
+    ]
+    testList "opt-partial-eval-captured-mutable" [
+        testCase "captured by recursive function" <| fun _ ->
+            testPartialEvalPreservesCapturedMutable
+                "tests/opt-partial-eval/residual/026-recursive-function-captures-mutable-state.hyg"
+        testCase "captured by lambda" <| fun _ ->
+            testPartialEvalPreservesCapturedMutable
+                "tests/opt-partial-eval/residual/029-mutable-captured-by-lambda.hyg"
     ]
 ]
 

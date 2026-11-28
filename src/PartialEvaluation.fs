@@ -21,6 +21,10 @@ type internal OptResult<'E, 'T> = {
 }
 
 
+type LoopBodyEffects =
+    | TrackedLocalWrites of Set<string>
+    | UnmodeledEffects
+
 let internal INITIAL_ENV: Interpreter.RuntimeEnv<'E, 'T> = {
     Reader = None
     Printer = None
@@ -35,6 +39,70 @@ let internal isSimpleValue (node: Node<'E, 'T>) =
     match node.Expr with
     | Lambda _ -> false
     | _ -> Interpreter.isValue node
+
+
+/// Whether a loop expression is pure, i.e., does not contain any side effects that are not tracked
+/// by the interpreter's runtime environment attached to the loop. Tracked local assignments are
+/// handled separately by classifyLoopEffects.
+let rec internal isPureLoop (node: Node<'E, 'T>) (env: Interpreter.RuntimeEnv<'E, 'T>) =
+    match node.Expr with
+    | Var _ | BoolVal _ | IntVal _ | FloatVal _ | StringVal _ | UnitVal -> true
+    | Add (lhs, rhs) | Sub (lhs, rhs) | Mult (lhs, rhs) | Div (lhs, rhs) | Mod (lhs, rhs)
+    | Min (lhs, rhs) | Max (lhs, rhs) | And (lhs, rhs) | Or (lhs, rhs)
+    | Eq(lhs, rhs) | Less(lhs, rhs) | LessEq(lhs, rhs) | Greater(lhs, rhs) | GreaterEq(lhs, rhs) ->
+        isPureLoop lhs env && isPureLoop rhs env
+    | Not arg | Sqrt arg | Ascription (_, arg) | Type (_, _, arg) -> isPureLoop arg env
+    // | Copy arg -> isPureLoop arg env
+    // | ArrayLength target -> isPureLoop target env
+    // | ArrayElem(target, index) -> isPureLoop target env && isPureLoop index env
+    // | ArraySlice(target, start, length) -> isPureLoop target env &&
+    //                                        isPureLoop start env &&
+    //                                        isPureLoop length env
+    // | FieldSelect(target, _) -> isPureLoop target env
+    // | If(condition, ifTrue, ifFalse) -> isPureLoop condition env &&
+    //                                     isPureLoop ifTrue env &&
+    //                                     isPureLoop ifFalse env
+    // | LetRec(_, _, init, scope) | LetMut(_, init, scope)
+    // | Let(_, init, scope) | LetT(_, _, init, scope) ->
+    //     isPureLoop init env && isPureLoop scope env
+    | Seq nodes ->
+        nodes |> List.forall (fun n -> isPureLoop n env)
+    | Assign({ Expr = FieldSelect _}, _)
+    | Assign({ Expr = ArrayElem _ }, _)
+    | Print _ | PrintLn _ | ReadInt | ReadFloat
+    | Application _ | Pointer _ | Assertion _ | Assign _ -> false
+    | StructCons _ | UnionCons _ | ArrayCons _
+    | Match _ | Lambda _ | While _ | DoWhile _ -> false
+    | _ -> false
+
+
+let rec internal classifyLoopEffects (env: Interpreter.RuntimeEnv<'E, 'T>)
+    (node: Node<'E, 'T>): LoopBodyEffects =
+    match node.Expr with
+    | Assign({ Expr = Var name }, rhs) when Map.containsKey name env.Mutables
+                                            && isPureLoop rhs env ->
+        TrackedLocalWrites (Set.singleton name)
+    | LetMut(name, init, scope) ->
+        // Scope-aware effects for loop bodies containing a local mutable binding.
+        let initEffects = classifyLoopEffects env init
+        let scopeEnv = { env with Mutables = env.Mutables.Add(name, init) }
+        let scopeEffects = classifyLoopEffects scopeEnv scope
+        match initEffects, scopeEffects with
+        | TrackedLocalWrites initWrites, TrackedLocalWrites scopeWrites ->
+            // Writes to this binder are local to its lexical scope; initializer writes happen
+            // before the binder is introduced and therefore remain observable outside it.
+            // Remove writes to the binder from the scope's **escaping** effects.
+            // Writes to outer tracked mutables in init and scope, remain externally observable.
+            TrackedLocalWrites (Set.union initWrites (Set.remove name scopeWrites))
+        | _ -> UnmodeledEffects
+    | Seq nodes ->
+        let effects = nodes |> List.map (classifyLoopEffects env)
+        if List.exists (fun e -> e = UnmodeledEffects) effects then UnmodeledEffects
+        else
+            let tracked = effects |> List.choose (function TrackedLocalWrites s -> Some s | _ -> None)
+            TrackedLocalWrites (Set.unionMany tracked)
+    | _ when isPureLoop node env -> TrackedLocalWrites Set.empty
+    | _ -> UnmodeledEffects
 
 
 /// Whether the AST node and any of its descendants contain a pointer, which would make it
@@ -515,7 +583,10 @@ and internal residualizeLoop (node: Node<'E, 'T>) (cond: Node<'E, 'T>) (body: No
 and internal tryUnrollWhile (original: OptResult<'E, 'T>) (condition: Node<'E, 'T>)
     (body: Node<'E, 'T>): OptResult<'E, 'T> option * int =
     let rec loop candidate =
-        if candidate.Fuel <= 0 then None, candidate.Fuel
+        let bodyEffects = classifyLoopEffects candidate.Env body
+        let condPurity = isPureLoop condition candidate.Env
+        if candidate.Fuel <= 0 || not condPurity || bodyEffects = UnmodeledEffects
+        then None, candidate.Fuel
         else
             // Explicitly charge fuel for the condition check.
             let condState = { candidate with Current = condition; Changed = false
@@ -528,8 +599,7 @@ and internal tryUnrollWhile (original: OptResult<'E, 'T>) (condition: Node<'E, '
                 let body' = acceptReduction bodyState (partialEval bodyState)
 
                 if isStaticCandidate body' then
-                    // Keep unrolled Env and Fuel for next iteration, but unravel
-                    // from original condition node in the loop.
+                    // The environment carries the tracked local writes to the next iteration.
                     loop { body' with Current = original.Current; Changed = false }
                 else
                     None, body'.Fuel
@@ -542,7 +612,10 @@ and internal tryUnrollWhile (original: OptResult<'E, 'T>) (condition: Node<'E, '
 and internal tryUnrollDoWhile (original: OptResult<'E, 'T>) (condition: Node<'E, 'T>)
     (body: Node<'E, 'T>): OptResult<'E, 'T> option * int =
     let rec loop candidate =
-        if candidate.Fuel <= 0 then None, candidate.Fuel
+        let loopEffects = classifyLoopEffects candidate.Env body
+        let condPurity = isPureLoop condition candidate.Env
+        if candidate.Fuel <= 0 || loopEffects = UnmodeledEffects || not condPurity
+        then None, candidate.Fuel
         else
             // Explicitly charge fuel for the bare minimum body execution.
             let bodyState = { candidate with Current = body; Changed = false }

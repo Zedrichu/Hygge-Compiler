@@ -1,0 +1,6 @@
+let mutable i = 0;
+while i < 2 do {
+    let cell = struct { value = i };
+    i <- i + 1
+};
+assert(i = 2)
