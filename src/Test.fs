@@ -40,6 +40,15 @@ let internal formatErrors (es: Typechecker.TypeErrors): string =
     List.fold (fun acc e -> acc + (Util.formatMsg e) + Util.nl) "" es
 
 
+/// Read optional stdin data stored beside a source test as '<source file>.stdin'.
+let internal stdinForTestFile (file: string): string option =
+    let stdinFile = file + ".stdin"
+    if System.IO.File.Exists(stdinFile) then
+        Some (System.IO.File.ReadAllText(stdinFile))
+    else
+        None
+
+
 /// Compile a source file and run the resulting assembly code on RARS, checking
 /// whether its return code matches the expected one.
 let internal testCodegen (file: string) (expected: int) =
@@ -51,7 +60,7 @@ let internal testCodegen (file: string) (expected: int) =
         | Ok(tast) ->
             let asm = RISCVCodegen.codegen tast
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launchOpt (asm.ToString()) false true
+            let exit = RARS.launchOptWithInput (asm.ToString()) false true (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -79,7 +88,7 @@ let internal testPeepholeOptimisedCodegen (file: string) (expected: int) =
 
             logMetrics "Typed AST Codegen" asm optAsm
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launchOpt (optAsm.ToString()) false true
+            let exit = RARS.launchOptWithInput (optAsm.ToString()) false true (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -91,7 +100,7 @@ let internal testPeepholeOptimisedCodegen (file: string) (expected: int) =
 
             logMetrics "ANF Transform & Codegen" anfAsm optAnfAsm
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launchOpt (optAnfAsm.ToString()) false true
+            let exit = RARS.launchOptWithInput (optAnfAsm.ToString()) false true (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -108,7 +117,7 @@ let internal testPartialEvalCodegen (file: string) (expected: int) =
             let anf = ANF.transform opt
             let asm = ANFRISCVCodegen.codegen anf 3u
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launchOpt (asm.ToString()) false true
+            let exit = RARS.launchOptWithInput (asm.ToString()) false true (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -139,7 +148,7 @@ let internal testANFCodegen (file: string) (expected: int) =
             let anf = ANF.transform tast
             let asm = ANFRISCVCodegen.codegen anf 3u
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launch (asm.ToString()) false
+            let exit = RARS.launch (asm.ToString()) false (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")

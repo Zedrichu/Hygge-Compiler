@@ -57,6 +57,15 @@ Here's something you can try:
 ./hyggec interpret --typecheck --verbose examples/hygge0-spec-example.hyg
 ```
 
+For programs that read from standard input, pass literal input text to RARS:
+
+```
+./hyggec rars --stdin "4" tests/opt-partial-eval/pass/006-dynamic-input-residual.hyg
+```
+
+The text is sent to the program as-is, then standard input is closed. Without
+`--stdin`, RARS continues to read interactively from the terminal.
+
 ## Building `hyggec` from the Command Line
 
 Every time you invoke the script `./hyggec`, the compiler will be rebuilt if its
@@ -134,4 +143,3 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ----------------------------------------------------------------------------------
 #### Project completed in course 02267 Software Development of Web Services @ Technical University of Denmark 
 <img src="https://user-images.githubusercontent.com/65953954/120001846-7f05f180-bfd4-11eb-8c11-2379a547dc9f.jpg" alt="drawing" width="100"/>
-

@@ -246,7 +246,7 @@ let internal compile (opt: CmdLine.CompilerOptions): int =
 
 
 /// Compile and launch RARS with the compilation result, using the given
-/// options.  Return 0 in case of success, and non-zero in case of error.
+/// options. Return 0 in case of success, and non-zero in case of error.
 let internal launchRARS (opt: CmdLine.RARSLaunchOptions): int =
     Log.setLogLevel opt.LogLevel
     if opt.Verbose then Log.setLogLevel Log.LogLevel.debug
@@ -255,7 +255,7 @@ let internal launchRARS (opt: CmdLine.RARSLaunchOptions): int =
 
     match (generateAsm opt.File opt.ANF opt.Registers opt.Optimize) with
     | Ok(asm) ->
-        let exitCode = RARS.launch (asm.ToString()) true
+        let exitCode = RARS.launch (asm.ToString()) true opt.Stdin
         exitCode
     | Error() ->
         1 // Non-zero exit code
