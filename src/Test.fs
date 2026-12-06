@@ -123,6 +123,27 @@ let internal testPartialEvalCodegen (file: string) (expected: int) =
                                         + $"got %d{exit} (%s{explainExit})")
 
 
+let internal testPartialEvalFoldsPrintedInt (file: string) (expected: int) =
+    match (Util.parseFile file) with
+    | Error(e) -> failwith $"Parsing failed: %s{e}"
+    | Ok(ast) ->
+        match (Typechecker.typecheck ast) with
+        | Error(es) -> failwith $"Typing failed: %s{formatErrors es}"
+        | Ok(tast) ->
+            let optimized = PartialEvaluation.optimize tast
+            Expect.isFalse (PartialEvaluation.containsPointer optimized)
+                           "Optimized AST must not contain interpreter pointers"
+            match optimized.Expr with
+            | AST.PrintLn arg ->
+                match arg.Expr with
+                | AST.IntVal actual ->
+                    Expect.equal actual expected "Read-only pointer expression should fold to the expected integer"
+                | _ ->
+                    failwith $"Expected a folded integer print argument, got %s{PrettyPrinter.prettyPrint arg}"
+            | _ ->
+                failwith $"Expected the output expression to be preserved, got %s{PrettyPrinter.prettyPrint optimized}"
+
+
 let internal testPartialEvalRetainsLoop (file: string) =
     match (Util.parseFile file) with
     | Error(e) -> failwith $"Parsing failed: %s{e}"
@@ -306,11 +327,11 @@ let tests = testList "tests" [
     ]
     testList "opt-partial-eval-static-loops" [
         testCase "tracked local while update" <| fun _ ->
-            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/031-tracked-local-while-update.hyg"
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/026-tracked-local-while-update.hyg"
         testCase "loop-local mutable assignment" <| fun _ ->
-            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/034-local-mutable-assignment-in-loop.hyg"
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/027-local-mutable-assignment-in-loop.hyg"
         testCase "do-while final body value" <| fun _ ->
-            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/036-do-while-final-body-value.hyg"
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/028-do-while-final-body-value.hyg"
     ]
     testList "opt-partial-eval-captured-mutable" [
         testCase "captured by recursive function" <| fun _ ->
@@ -319,6 +340,14 @@ let tests = testList "tests" [
         testCase "captured by lambda" <| fun _ ->
             testPartialEvalPreservesCapturedMutable
                 "tests/opt-partial-eval/residual/029-mutable-captured-by-lambda.hyg"
+    ]
+    testList "opt-partial-eval-pointer-collections" [
+        testCase "read-only array projection" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/031-read-only-array-projection.hyg" 8
+        testCase "read-only union match" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/032-read-only-union-match.hyg" 44
     ]
 ]
 

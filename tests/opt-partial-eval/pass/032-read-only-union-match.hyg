@@ -1,0 +1,9 @@
+type Optional = union {
+    Some: int;
+    None: unit
+};
+
+println(match Some{40} : Optional with {
+    Some{value} -> value + 4;
+    None{_} -> 0
+})

@@ -330,7 +330,7 @@ let internal isStaticCandidate (state: OptResult<'E, 'T>) =
 /// assignments or pointer dereferences. Conservative check that allows for pointer exploration.
 let rec isReadOnlyPointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) =
     match node.Expr with
-    | UnitVal | BoolVal _ | IntVal _ | FloatVal _ | StringVal _ -> true
+    | UnitVal | BoolVal _ | IntVal _ | FloatVal _ | StringVal _ | Var _ -> true
     | Pointer _ -> allowPointers
     | Add(l, r) | Sub(l, r) | Mult(l, r) | Div(l, r) | Mod(l, r)
     | Min(l, r) | Max(l, r) | And(l, r) | Or(l, r)
