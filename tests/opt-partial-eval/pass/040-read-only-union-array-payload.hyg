@@ -1,0 +1,9 @@
+type MaybeArray = union {
+    Some: array {int};
+    None: unit
+};
+
+println(match Some{array(3, 7)} : MaybeArray with {
+    Some{items} -> arrayElem(items, 1) + 1;
+    None{_} -> 0
+})

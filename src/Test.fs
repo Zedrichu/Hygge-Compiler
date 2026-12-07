@@ -345,9 +345,21 @@ let tests = testList "tests" [
         testCase "read-only array projection" <| fun _ ->
             testPartialEvalFoldsPrintedInt
                 "tests/opt-partial-eval/pass/031-read-only-array-projection.hyg" 8
+        testCase "read-only array length" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/037-read-only-array-length.hyg" 3
+        testCase "read-only array slice projection" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/038-read-only-array-slice-projection.hyg" 7
         testCase "read-only union match" <| fun _ ->
             testPartialEvalFoldsPrintedInt
                 "tests/opt-partial-eval/pass/032-read-only-union-match.hyg" 44
+        testCase "read-only union unit branch" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/039-read-only-union-unit-branch.hyg" 0
+        testCase "read-only union array payload" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/040-read-only-union-array-payload.hyg" 8
     ]
 ]
 

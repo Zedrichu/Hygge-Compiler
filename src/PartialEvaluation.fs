@@ -323,7 +323,7 @@ let internal isReductionSafe (state: OptResult<'E, 'T>) =
 
 /// Whether the current state is a static loop candidate that was safely simulated to a reduced value.
 let internal isStaticCandidate (state: OptResult<'E, 'T>) =
-    isReductionStrictSafe state.Env && isSimpleValue state.Current
+    isReductionSafe state && isSimpleValue state.Current
 
 
 /// Whether the AST node and any of its descendants are read-only, i.e., do not contain any mutable
@@ -337,11 +337,11 @@ let rec isReadOnlyPointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) =
     | Eq(l, r) | Less(l, r) | LessEq(l, r) | Greater(l, r) | GreaterEq(l, r) ->
         isReadOnlyPointerCandidate allowPointers l &&
         isReadOnlyPointerCandidate allowPointers r
-    | Not x | Sqrt x | Ascription (_, x) ->
+    | Not x | Sqrt x | Ascription (_, x) | Assertion x ->
         isReadOnlyPointerCandidate allowPointers x
     | Print arg | PrintLn arg -> isReadOnlyPointerCandidate allowPointers arg
     | Type (_, _, body) -> isReadOnlyPointerCandidate allowPointers body
-    // | LetT (_, _, init, scope) | LetMut (_, init, scope) | LetRec (_, _, init, scope)
+    | LetT (_, _, init, scope) // | LetMut (_, init, scope) | LetRec (_, _, init, scope)
     | Let (_, init, scope) -> isReadOnlyPointerCandidate allowPointers init &&
                               isReadOnlyPointerCandidate allowPointers scope
     | If (cond, ifTrue, ifFalse) -> isReadOnlyPointerCandidate allowPointers cond &&
@@ -363,23 +363,27 @@ let rec isReadOnlyPointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) =
     | Match(value, cases) ->
         isReadOnlyPointerCandidate allowPointers value &&
         List.forall (fun (_, _, body) -> isReadOnlyPointerCandidate allowPointers body) cases
+    | ReadInt | ReadFloat -> true
     | _ -> false
 
 
 /// Eligibility policy for entering a new, pointer-tolerant exploration path.
-let internal mayStartPointerExploration (env: Interpreter.RuntimeEnv<'E, 'T>)
-    (node: Node<'E, 'T>) =
-    isReductionStrictSafe env && Map.isEmpty env.Mutables &&
-    not (containsPointer node) && not (containsCapturedMutable node) && not (containsLoop node) &&
-    (isReadOnlyPointerCandidate false node)
+let internal mayStartPointerExploration (state: OptResult<'E, 'T>) =
+    isReductionSafe state && Map.isEmpty state.Env.Mutables &&
+    not (containsPointer state.Current) &&
+    not (containsCapturedMutable state.Current) &&
+    not (containsLoop state.Current) &&
+    (isReadOnlyPointerCandidate false state.Current)
 
 
 /// Eligibility policy for continuing a pointer-tolerant exploration path, which is more permissive
 /// than the initial policy at the checkpoint boundary.
-let internal mayContinuePointerExploration (env: Interpreter.RuntimeEnv<'E, 'T>)
-    (node: Node<'E, 'T>) =
-    isPreservingIO env && not (containsCapturedMutable node) &&
-    not (containsLoop node) && (isReadOnlyPointerCandidate true node)
+let internal mayContinuePointerExploration (state: OptResult<'E, 'T>) =
+    isPreservingIO state.Env &&
+    not (containsCapturedMutable state.Current) &&
+    not (containsLoop state.Current) &&
+    (isReadOnlyPointerCandidate true state.Current)
+
 
 
 /// Attempt to create a pointer-free checkpoint of the current node and environment, with validation.
@@ -400,7 +404,7 @@ let internal acceptReduction (mode: ExplorationMode) (fallback: OptResult<'E, 'T
     match mode with
     | Strict -> if isReductionStrictSafe reduct.Env then reduct
                 else { fallback with Fuel = reduct.Fuel }
-    | PointerTolerant -> if mayContinuePointerExploration reduct.Env reduct.Current then reduct
+    | PointerTolerant -> if mayContinuePointerExploration reduct then reduct
                          else { fallback with Fuel = reduct.Fuel }
 
 
@@ -434,8 +438,8 @@ let rec internal partialEval (mode: ExplorationMode)
                 let reducedState = { state with Current = reduced; Env = env'
                                                 Fuel = fuel - 1; Changed = true }
                 partialEval mode reducedState
-            | Some(env', reduced) when mode = PointerTolerant &&
-                                       mayContinuePointerExploration env' reduced ->
+            | Some(env', reduced) when mode = PointerTolerant && mayContinuePointerExploration
+                                         { state with Env = env'; Current = reduced } ->
                 let reducedState = { state with Current = reduced; Env = env'
                                                 Fuel = fuel - 1; Changed = true }
                 reducedState
@@ -447,6 +451,8 @@ let rec internal partialEval (mode: ExplorationMode)
 and internal partialEvalChildren (mode: ExplorationMode)
                                  (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
     let node, env, fuel = state.Current, state.Env, state.Fuel
+    let strictGuard state = (mode = Strict) && isReductionSafe state
+    let tolerantGuard env = (mode = PointerTolerant) && isPreservingIO env
     if fuel <= 0 then { state with Changed = false }
     else
         match node.Expr with
@@ -494,8 +500,8 @@ and internal partialEvalChildren (mode: ExplorationMode)
                 retryParentReduction mode changed rebuiltState
         | Seq nodes ->
             let nodes', state' = reduceList mode nodes state
-            let nodes', state' = if isReductionSafe state' then (nodes', state')
-                                 else (nodes, { state with Fuel = state'.Fuel })
+            let nodes', state' = if strictGuard state' || tolerantGuard state'.Env
+                                 then (nodes', state') else (nodes, { state with Fuel = state'.Fuel })
 
             let rebuilt = { node with Expr = Seq(nodes') }
             let rebuiltState = { state' with Current = rebuilt }
@@ -633,8 +639,8 @@ and internal partialEvalChildren (mode: ExplorationMode)
         | StructCons fields ->
             let fieldNames, fieldChildren = fields |> List.unzip
             let fieldsChildren', state' = reduceList mode fieldChildren state
-            let fieldsChildren', state' = if isReductionSafe state' then (fieldsChildren', state')
-                                          else (fieldChildren, state)
+            let fieldsChildren', state' = if strictGuard state' || tolerantGuard state'.Env
+                                          then (fieldsChildren', state') else (fieldChildren, state)
 
             let fields' = List.zip fieldNames fieldsChildren'
             let rebuilt = { node with Expr = StructCons(fields') }
@@ -667,8 +673,9 @@ and internal partialEvalChildren (mode: ExplorationMode)
             | Match(expr', tuples') ->
                 let caseLabels, caseVars, caseBodies = tuples' |> List.unzip3
                 let cases, casesState = reduceList mode caseBodies match'
-                let cases', casesState' = if isReductionSafe casesState then (cases, casesState)
-                                          else (caseBodies, match')
+                let cases', casesState' = if strictGuard casesState || tolerantGuard casesState.Env
+                                          then (cases, casesState) else (caseBodies, match')
+
                 let tuples'' = List.zip3 caseLabels caseVars cases'
                 let rebuiltNode = { match'.Current with Expr = Match(expr', tuples'') }
                 let rebuiltState = { match' with Current = rebuiltNode
@@ -682,10 +689,10 @@ and internal reduceUnaryNode (mode: ExplorationMode) (state: OptResult<'E, 'T>)
              (rebuilder: Node<'E, 'T> -> Expr<'E, 'T>) (arg: Node<'E, 'T>) : OptResult<'E, 'T> =
     let argState = { state with Current = arg; Changed = false }
     let reducedArg = partialEval mode argState
-    let strictGuard env = (mode = Strict) && isReductionStrictSafe env
+    let strictGuard state = (mode = Strict) && isReductionSafe state
     let tolerantGuard env = (mode = PointerTolerant) && isPreservingIO env
 
-    if strictGuard reducedArg.Env || tolerantGuard reducedArg.Env then
+    if strictGuard reducedArg || tolerantGuard reducedArg.Env then
         let rebuiltParent = { state.Current with Expr = rebuilder reducedArg.Current }
         let rebuiltState = { reducedArg with Current = rebuiltParent }
         retryParentReduction mode reducedArg.Changed rebuiltState
@@ -727,7 +734,7 @@ and internal reduceList (mode: ExplorationMode) (nodes: List<Node<'E, 'T>>)
 and internal retryParentReduction (mode: ExplorationMode) (childrenChanged: bool)
     (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
     let capturedMutableGuard = containsCapturedMutable state.Current
-    if not childrenChanged || state.Fuel <= 0 || capturedMutableGuard
+    if not childrenChanged || state.Fuel <= 0 || capturedMutableGuard || mode = PointerTolerant
     then { state with Changed = false }
     else
         // If the parent node contains a loop, we need to be careful about unrolling it.
@@ -827,7 +834,7 @@ and internal tryUnrollDoWhile (original: OptResult<'E, 'T>) (condition: Node<'E,
 /// exploration of last known safe reduction.
 let rec internal backtrackExplore (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
     let bestReduct = state.Checkpoint
-    if state.Fuel <= 0 || not (mayContinuePointerExploration state.Env state.Current)
+    if state.Fuel <= 0 || not (mayContinuePointerExploration state)
     then { state with Current = bestReduct.getNode(); Env = bestReduct.getEnv(); Changed = false }
     else
         let reduct = partialEval PointerTolerant state
@@ -851,7 +858,7 @@ let optimize (typedAst: Node<'E, 'T>): Node<'E, 'T> =
     let strictCheckpoint = tryMakeCheckpoint strictExplored.Current strictExplored.Env
     let strictExplored' = { strictExplored with Checkpoint = strictCheckpoint.Value }
     let result =
-        if sophisticated && mayStartPointerExploration strictExplored.Env strictExplored.Current
+        if sophisticated && mayStartPointerExploration strictExplored
         then backtrackExplore strictExplored' else strictExplored
     Log.debug $"Partial evaluated AST: {PrettyPrinter.prettyPrint result.Current} {result.Env}"
     Log.debug $"Partial evaluation optimization completed with %d{result.Fuel} fuel remaining."
