@@ -1,0 +1,4 @@
+let mutable xs = array(3, 7);
+let alias = xs;
+arrayElem(xs, 1) <- arrayElem(xs, 1) + 2;
+println(arrayElem(alias, 1))

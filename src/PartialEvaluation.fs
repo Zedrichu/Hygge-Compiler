@@ -328,42 +328,43 @@ let internal isStaticCandidate (state: OptResult<'E, 'T>) =
 
 /// Whether the AST node and any of its descendants are read-only, i.e., do not contain any mutable
 /// assignments or pointer dereferences. Conservative check that allows for pointer exploration.
-let rec isReadOnlyPointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) =
+let rec isAdmissiblePointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) =
     match node.Expr with
     | UnitVal | BoolVal _ | IntVal _ | FloatVal _ | StringVal _ | Var _ -> true
     | Pointer _ -> allowPointers
     | Add(l, r) | Sub(l, r) | Mult(l, r) | Div(l, r) | Mod(l, r)
     | Min(l, r) | Max(l, r) | And(l, r) | Or(l, r)
     | Eq(l, r) | Less(l, r) | LessEq(l, r) | Greater(l, r) | GreaterEq(l, r) ->
-        isReadOnlyPointerCandidate allowPointers l &&
-        isReadOnlyPointerCandidate allowPointers r
+        isAdmissiblePointerCandidate allowPointers l &&
+        isAdmissiblePointerCandidate allowPointers r
     | Not x | Sqrt x | Ascription (_, x) | Assertion x ->
-        isReadOnlyPointerCandidate allowPointers x
-    | Print arg | PrintLn arg -> isReadOnlyPointerCandidate allowPointers arg
-    | Type (_, _, body) -> isReadOnlyPointerCandidate allowPointers body
-    | LetT (_, _, init, scope) // | LetMut (_, init, scope) | LetRec (_, _, init, scope)
-    | Let (_, init, scope) -> isReadOnlyPointerCandidate allowPointers init &&
-                              isReadOnlyPointerCandidate allowPointers scope
-    | If (cond, ifTrue, ifFalse) -> isReadOnlyPointerCandidate allowPointers cond &&
-                                    isReadOnlyPointerCandidate allowPointers ifTrue &&
-                                    isReadOnlyPointerCandidate allowPointers ifFalse
-    | Seq xs -> List.forall (isReadOnlyPointerCandidate allowPointers) xs
+        isAdmissiblePointerCandidate allowPointers x
+    | Print arg | PrintLn arg -> isAdmissiblePointerCandidate allowPointers arg
+    | Type (_, _, body) -> isAdmissiblePointerCandidate allowPointers body
+    | LetT (_, _, init, scope) | LetMut (_, init, scope) | LetRec (_, _, init, scope)
+    | Let (_, init, scope) -> isAdmissiblePointerCandidate allowPointers init &&
+                              isAdmissiblePointerCandidate allowPointers scope
+    | If (cond, ifTrue, ifFalse) -> isAdmissiblePointerCandidate allowPointers cond &&
+                                    isAdmissiblePointerCandidate allowPointers ifTrue &&
+                                    isAdmissiblePointerCandidate allowPointers ifFalse
+    | Seq xs -> List.forall (isAdmissiblePointerCandidate allowPointers) xs
     | StructCons fields ->
-        List.forall (fun(_, x) -> isReadOnlyPointerCandidate allowPointers x) fields
+        List.forall (fun(_, x) -> isAdmissiblePointerCandidate allowPointers x) fields
     | FieldSelect (target, _) | ArrayLength target -> // | Copy target ->
-        isReadOnlyPointerCandidate allowPointers target
-    | ArrayCons(length, init) -> isReadOnlyPointerCandidate allowPointers length &&
-                                 isReadOnlyPointerCandidate allowPointers init
-    | ArrayElem(target, index) -> isReadOnlyPointerCandidate allowPointers target &&
-                                  isReadOnlyPointerCandidate allowPointers index
-    | ArraySlice(target, start, length) -> isReadOnlyPointerCandidate allowPointers target &&
-                                           isReadOnlyPointerCandidate allowPointers start &&
-                                           isReadOnlyPointerCandidate allowPointers length
-    | UnionCons(_, cons) -> isReadOnlyPointerCandidate allowPointers cons
+        isAdmissiblePointerCandidate allowPointers target
+    | ArrayCons(length, init) -> isAdmissiblePointerCandidate allowPointers length &&
+                                 isAdmissiblePointerCandidate allowPointers init
+    | ArrayElem(target, index) -> isAdmissiblePointerCandidate allowPointers target &&
+                                  isAdmissiblePointerCandidate allowPointers index
+    | ArraySlice(target, start, length) -> isAdmissiblePointerCandidate allowPointers target &&
+                                           isAdmissiblePointerCandidate allowPointers start &&
+                                           isAdmissiblePointerCandidate allowPointers length
+    | UnionCons(_, cons) -> isAdmissiblePointerCandidate allowPointers cons
     | Match(value, cases) ->
-        isReadOnlyPointerCandidate allowPointers value &&
-        List.forall (fun (_, _, body) -> isReadOnlyPointerCandidate allowPointers body) cases
+        isAdmissiblePointerCandidate allowPointers value &&
+        List.forall (fun (_, _, body) -> isAdmissiblePointerCandidate allowPointers body) cases
     | ReadInt | ReadFloat -> true
+    | Assign _ -> true
     | _ -> false
 
 
@@ -373,7 +374,7 @@ let internal mayStartPointerExploration (state: OptResult<'E, 'T>) =
     not (containsPointer state.Current) &&
     not (containsCapturedMutable state.Current) &&
     not (containsLoop state.Current) &&
-    (isReadOnlyPointerCandidate false state.Current)
+    (isAdmissiblePointerCandidate false state.Current)
 
 
 /// Eligibility policy for continuing a pointer-tolerant exploration path, which is more permissive
@@ -382,7 +383,7 @@ let internal mayContinuePointerExploration (state: OptResult<'E, 'T>) =
     isPreservingIO state.Env &&
     not (containsCapturedMutable state.Current) &&
     not (containsLoop state.Current) &&
-    (isReadOnlyPointerCandidate true state.Current)
+    (isAdmissiblePointerCandidate true state.Current)
 
 
 
@@ -561,7 +562,14 @@ and internal partialEvalChildren (mode: ExplorationMode)
                 Map.tryFind name scope'.Env.Mutables
                 |> Option.defaultValue init'.Current
 
-            let rebuilt = { node with Expr = LetMut(name, finalBindValue, scope'.Current) }
+            let rebuilt =
+                let absentBinderGuard = not (Set.contains name <| ASTUtil.freeVars scope'.Current) &&
+                                        not (containsPointer scope'.Current)
+                if absentBinderGuard then
+                    // Remove dead mutable binding from the rebuilt node and continue with the body.
+                    { node with Expr = scope'.Current.Expr }
+                else
+                    { node with Expr = LetMut(name, finalBindValue, scope'.Current) }
             // Restore the original mutable binding from the scope surrounding the mutable declaration.
             // If outer value bound value exists, restore it; otherwise remove the binding from the mutables map.
             let restoredBinding =

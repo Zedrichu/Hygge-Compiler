@@ -1,0 +1,10 @@
+type U = union {
+    foo: int;
+    bar: unit
+};
+
+let mutable x = foo{40} : U;
+match x with {
+    foo{v} -> println(v + 2);
+    bar{_} -> println(0)
+}
