@@ -1,0 +1,6 @@
+// The condition remains true beyond the optimizer's fuel budget, but eventually exits at runtime.
+let mutable i = 0;
+while i < 1100 do {
+    i <- i + 1
+};
+assert(i = 1100)

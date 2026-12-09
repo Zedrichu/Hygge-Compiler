@@ -1,0 +1,1 @@
+(struct {left = 40}).left + 1

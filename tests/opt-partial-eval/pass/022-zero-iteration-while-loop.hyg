@@ -1,0 +1,5 @@
+let mutable i = 7;
+while false do {
+    i <- i + 1
+};
+println(i)

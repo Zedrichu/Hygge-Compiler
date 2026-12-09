@@ -30,8 +30,11 @@ let explainExitCode (exit: int): string =
 
 /// Launch RARS on the given assembly code.  If 'warnOnAssertFailure' is true,
 /// then log a warning if the RARS exit code denotes an assertion failure.
+/// If 'stdin' is Some, send that text to the program and close standard input;
+/// if None, leave standard input connected to the terminal.
 /// Return the RARS exit code: 0 on success, non-zero in case of error.
-let launchOpt (asm: string) (warnOnAssertFailure: bool) (suppressStdOut: bool): int =
+let launchOptWithInput (asm: string) (warnOnAssertFailure: bool)
+                       (suppressStdOut: bool) (stdin: string option): int =
     let curDir = System.IO.Directory.GetCurrentDirectory()
     let rars = System.IO.Path.Combine [| curDir; "lib"; "rars.jar" |]
     try
@@ -55,12 +58,17 @@ let launchOpt (asm: string) (warnOnAssertFailure: bool) (suppressStdOut: bool): 
 
             p.StartInfo.RedirectStandardOutput <- suppressStdOut
             p.StartInfo.RedirectStandardError <- true
-            p.StartInfo.RedirectStandardInput <- false
+            p.StartInfo.RedirectStandardInput <- Option.isSome stdin
             p.StartInfo.UseShellExecute <- false
             try
                 let formatArgs x y = $"%s{x} %s{y}"
                 Log.info $"Launching RARS: %s{p.StartInfo.FileName} %O{Seq.reduce formatArgs p.StartInfo.ArgumentList}"
                 p.Start() |> ignore
+                match stdin with
+                | Some input ->
+                    p.StandardInput.Write(input)
+                    p.StandardInput.Close()
+                | None -> ()
                 p.WaitForExit()
                 let stdErr = p.StandardError.ReadToEnd()
                 let explain = explainExitCode p.ExitCode
@@ -97,5 +105,7 @@ let launchOpt (asm: string) (warnOnAssertFailure: bool) (suppressStdOut: bool): 
         Log.error $"Error creating temporary directory: %s{e.Message}"
         1 // Non-zero exit code
 
-let launch (asm: string) (warnOnAssertFailure: bool): int =
-    launchOpt asm warnOnAssertFailure false
+
+let launch (asm: string) (warnOnAssertFailure: bool)
+                    (stdin: string option): int =
+    launchOptWithInput asm warnOnAssertFailure false stdin

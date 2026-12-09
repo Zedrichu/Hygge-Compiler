@@ -117,6 +117,9 @@ type RARSLaunchOptions = {
     [<Value(0, Required=true, MetaName="input file", HelpText="Source code file to be compiled.")>]
     File: string;
 
+    [<Option("stdin", MetaValue="text", HelpText="Provide literal input text to the program's standard input.")>]
+    Stdin: Option<string>;
+
     [<Option('l', "log-level", HelpText="Set the log level. Valid values: debug, info, warning, error. (Default: warning)")>]
     LogLevel: Log.LogLevel;
 

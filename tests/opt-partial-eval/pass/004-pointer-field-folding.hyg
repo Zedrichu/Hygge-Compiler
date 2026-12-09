@@ -1,0 +1,3 @@
+let x = struct {f = 40};
+println(x.f);
+println(x.f + 2)

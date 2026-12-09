@@ -1,0 +1,4 @@
+let mutable s = struct {value = 0};
+s.value <- 10;
+s.value <- s.value + 5;
+println(s.value)

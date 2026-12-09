@@ -1,0 +1,3 @@
+let xs: array {int} = array(3, 7);
+println(arrayLength(xs));
+println(arrayElem(xs, 0) + arrayElem(xs, 1))

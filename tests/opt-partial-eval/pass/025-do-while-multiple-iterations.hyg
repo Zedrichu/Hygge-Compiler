@@ -1,0 +1,7 @@
+let mutable i = 0;
+let result = do {
+    i <- i + 1;
+    i
+} while i < 3;
+assert(result = 3);
+assert(i = 3)

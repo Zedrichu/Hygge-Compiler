@@ -40,6 +40,7 @@
     <Compile Include="src/Typechecker.fs" />
     <Compile Include="src/PrettyPrinter.fs" />
     <Compile Include="src/Interpreter.fs" />
+    <Compile Include="src/PartialEvaluation.fs" />
     <Compile Include="src/RISCV.fs" />
     <Compile Include="src/RISCVCodegen.fs" />
     <Compile Include="src/ANFRISCVCodegen.fs" />
@@ -52,11 +53,14 @@
     <PackageReference Include="Expecto" Version="10.2.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="YoloDev.Expecto.TestSdk" Version="0.14.3" />
+    <Compile Include="src/TestUtils.fs" />
+    <Compile Include="src/PartialEvaluationTest.fs" />
     <Compile Include="src/Test.fs" />
     <!-- Main entry point -->
     <Compile Include="src/Program.fs" />
     <!-- Test suite -->
     <Content Include="tests\**\*.hyg" />
+    <Content Include="tests\**\*.stdin" />
     <Content Include="examples\*.hyg" />
     <Content Include="lib\rars.jar" />
     <Content Include="lib\README.md" />

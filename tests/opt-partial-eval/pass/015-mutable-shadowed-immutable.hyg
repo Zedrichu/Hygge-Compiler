@@ -1,0 +1,8 @@
+let x = readInt();
+{
+    let mutable x = 3;
+    x <- x + 1;
+    x <- 8 - x;
+    assert(x = 4)
+};
+assert(x = 0)

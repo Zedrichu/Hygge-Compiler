@@ -9,6 +9,8 @@ module Test
 open Expecto
 
 open RISCV
+open PartialEvaluationTest
+open TestUtils
 // See https://github.com/haf/expecto
 
 
@@ -35,11 +37,6 @@ let internal testCaseName paths file =
     relFile.Remove(relFile.Length - 4) // Remove the ".hyg" extension
 
 
-/// Format a bunch of type errors into a single string.
-let internal formatErrors (es: Typechecker.TypeErrors): string =
-    List.fold (fun acc e -> acc + (Util.formatMsg e) + Util.nl) "" es
-
-
 /// Compile a source file and run the resulting assembly code on RARS, checking
 /// whether its return code matches the expected one.
 let internal testCodegen (file: string) (expected: int) =
@@ -51,7 +48,7 @@ let internal testCodegen (file: string) (expected: int) =
         | Ok(tast) ->
             let asm = RISCVCodegen.codegen tast
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launchOpt (asm.ToString()) false true
+            let exit = RARS.launchOptWithInput (asm.ToString()) false true (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -79,7 +76,7 @@ let internal testPeepholeOptimisedCodegen (file: string) (expected: int) =
 
             logMetrics "Typed AST Codegen" asm optAsm
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launchOpt (optAsm.ToString()) false true
+            let exit = RARS.launchOptWithInput (optAsm.ToString()) false true (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -91,7 +88,7 @@ let internal testPeepholeOptimisedCodegen (file: string) (expected: int) =
 
             logMetrics "ANF Transform & Codegen" anfAsm optAnfAsm
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launchOpt (optAnfAsm.ToString()) false true
+            let exit = RARS.launchOptWithInput (optAnfAsm.ToString()) false true (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -110,7 +107,7 @@ let internal testANFCodegen (file: string) (expected: int) =
             let anf = ANF.transform tast
             let asm = ANFRISCVCodegen.codegen anf 3u
             let explainExpected = RARS.explainExitCode expected
-            let exit = RARS.launch (asm.ToString()) false
+            let exit = RARS.launch (asm.ToString()) false (stdinForTestFile file)
             let explainExit = RARS.explainExitCode exit
             Expect.equal exit expected ($"RARS should have exited with code %d{expected} (%s{explainExpected}), "
                                         + $"got %d{exit} (%s{explainExit})")
@@ -205,6 +202,65 @@ let tests = testList "tests" [
             testPeepholeOptimisedCodegen file 0
         <| fun file ->
             testPeepholeOptimisedCodegen file RISCVCodegen.assertExitCode
+    createTestList "opt-partial-eval"
+        <| fun file ->
+            testPartialEvalCodegen file 0
+        <| fun file ->
+            testPartialEvalCodegen file RISCVCodegen.assertExitCode
+    testList "opt-partial-eval-residual" [
+        testCase "true loop fuel exhaustion" <| fun _ ->
+            testPartialEvalRetainsLoop "tests/opt-partial-eval/residual/true-loop-fuel-exhaustion.hyg"
+        testCase "print in loop body" <| fun _ ->
+            testPartialEvalRetainsLoopAndRuns "tests/opt-partial-eval/residual/032-print-in-loop-body.hyg"
+        testCase "allocation in loop body" <| fun _ ->
+            testPartialEvalRetainsLoopAndRuns "tests/opt-partial-eval/residual/033-allocation-in-loop-body.hyg"
+        testCase "effectful loop condition" <| fun _ ->
+            testPartialEvalRetainsLoopAndRuns "tests/opt-partial-eval/residual/035-effectful-loop-condition.hyg"
+    ]
+    testList "opt-partial-eval-static-loops" [
+        testCase "tracked local while update" <| fun _ ->
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/026-tracked-local-while-update.hyg"
+        testCase "loop-local mutable assignment" <| fun _ ->
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/027-local-mutable-assignment-in-loop.hyg"
+        testCase "do-while final body value" <| fun _ ->
+            testPartialEvalUnrollsLoop "tests/opt-partial-eval/pass/028-do-while-final-body-value.hyg"
+    ]
+    testList "opt-partial-eval-captured-mutable" [
+        testCase "captured by recursive function" <| fun _ ->
+            testPartialEvalPreservesCapturedMutable
+                "tests/opt-partial-eval/residual/026-recursive-function-captures-mutable-state.hyg"
+        testCase "captured by lambda" <| fun _ ->
+            testPartialEvalPreservesCapturedMutable
+                "tests/opt-partial-eval/residual/029-mutable-captured-by-lambda.hyg"
+    ]
+    testList "opt-partial-eval-pointer-collections" [
+        testCase "read-only array projection" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/031-read-only-array-projection.hyg" 8
+        testCase "read-only array length" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/037-read-only-array-length.hyg" 3
+        testCase "read-only array slice projection" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/038-read-only-array-slice-projection.hyg" 7
+        testCase "read-only union match" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/032-read-only-union-match.hyg" 44
+        testCase "read-only union unit branch" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/039-read-only-union-unit-branch.hyg" 0
+        testCase "read-only union array payload" <| fun _ ->
+            testPartialEvalFoldsPrintedInt
+                "tests/opt-partial-eval/pass/040-read-only-union-array-payload.hyg" 8
+    ]
+    testList "opt-partial-eval-mutable-aggregates" [
+        testCase "conditional mutable struct write" <| fun _ ->
+            testPartialEvalPreservesUnknownConditionalMutableStruct
+                "tests/opt-partial-eval/pass/043-conditional-mutable-struct-write.hyg"
+        testCase "unknown match mutable struct write" <| fun _ ->
+            testPartialEvalPreservesUnknownMatchMutableStruct
+                "tests/opt-partial-eval/pass/049-conditional-mutable-struct-match-write.hyg"
+    ]
 ]
 
 

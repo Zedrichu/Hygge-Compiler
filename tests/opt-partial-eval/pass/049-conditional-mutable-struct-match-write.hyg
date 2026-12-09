@@ -1,0 +1,12 @@
+type Choice = union {
+    left: unit;
+    right: unit
+};
+
+let mutable s = struct {value = 0};
+let choice: Choice = if readInt() = 0 then left{()} else right{()};
+match choice with {
+    left{_} -> s.value <- 1;
+    right{_} -> s.value <- 2
+};
+assert(s.value = 1)
