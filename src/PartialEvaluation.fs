@@ -1,6 +1,13 @@
+// hyggec - The didactic compiler for the Hygge programming language.
+// Copyright (C) 2026 Technical University of Denmark
+// Author: Adrian Zvizdenco <s204683@dtu.dk>
+// Released under the MIT license (see LICENSE.md for details)
+
+/// Functions to perform partial evaluation optimisation on Hygge program ASTs.
 module PartialEvaluation
 
 open AST
+
 
 [<Literal>]
 let OPTIMIZATION_FUEL = 5000

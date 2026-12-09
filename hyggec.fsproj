@@ -53,6 +53,8 @@
     <PackageReference Include="Expecto" Version="10.2.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="YoloDev.Expecto.TestSdk" Version="0.14.3" />
+    <Compile Include="src/TestUtils.fs" />
+    <Compile Include="src/PartialEvaluationTest.fs" />
     <Compile Include="src/Test.fs" />
     <!-- Main entry point -->
     <Compile Include="src/Program.fs" />
