@@ -504,10 +504,10 @@ and internal partialEvalChildren (mode: ExplorationMode)
                 let rebuilt = { node with Expr = If(condition'.Current,
                                                     ifTrueState'.Current,
                                                     ifFalseState'.Current) }
-                let rebuiltState = { ifFalseState' with Current = rebuilt; Changed = changed }
+                let rebuiltState = { condition' with Current = rebuilt; Changed = changed }
                 retryParentReduction mode changed rebuiltState
         | Seq nodes ->
-            let nodes', state' = reduceList mode nodes state
+            let nodes', state' = reduceList true mode nodes state
             let nodes', state' = if strictGuard state' || tolerantGuard state'.Env
                                  then (nodes', state') else (nodes, { state with Fuel = state'.Fuel })
 
@@ -642,7 +642,7 @@ and internal partialEvalChildren (mode: ExplorationMode)
             let funcState = { state with Current = func; Changed = false }
             let func' = acceptReduction mode funcState (partialEval mode funcState)
 
-            let args', argsState = reduceList mode args func'
+            let args', argsState = reduceList true mode args func'
             let args', argsState = if isReductionSafe argsState then (args', argsState)
                                    else (args, func')
 
@@ -653,7 +653,7 @@ and internal partialEvalChildren (mode: ExplorationMode)
 
         | StructCons fields ->
             let fieldNames, fieldChildren = fields |> List.unzip
-            let fieldsChildren', state' = reduceList mode fieldChildren state
+            let fieldsChildren', state' = reduceList true mode fieldChildren state
             let fieldsChildren', state' = if strictGuard state' || tolerantGuard state'.Env
                                           then (fieldsChildren', state') else (fieldChildren, state)
 
@@ -687,7 +687,7 @@ and internal partialEvalChildren (mode: ExplorationMode)
             match match'.Current.Expr with
             | Match(expr', tuples') ->
                 let caseLabels, caseVars, caseBodies = tuples' |> List.unzip3
-                let cases, casesState = reduceList mode caseBodies match'
+                let cases, casesState = reduceList false mode caseBodies match'
                 let cases', casesState' = if strictGuard casesState || tolerantGuard casesState.Env
                                           then (cases, casesState) else (caseBodies, match')
 
@@ -731,13 +731,14 @@ and internal reduceBinaryNode (mode: ExplorationMode) (state: OptResult<'E, 'T>)
 
 /// Reduce a list of nodes and return the rebuilt list, the final environment, remaining fuel,
 /// and whether any child changed. No parent reduction is attempted here; the caller handles that.
-and internal reduceList (mode: ExplorationMode) (nodes: List<Node<'E, 'T>>)
+and internal reduceList (chainedEnv: bool) (mode: ExplorationMode) (nodes: List<Node<'E, 'T>>)
                         (state: OptResult<'E, 'T>): List<Node<'E, 'T>> * OptResult<'E, 'T> =
     if state.Fuel <= 0 then nodes, { state with Changed = false }
     else
         let loop (accNodes, accState) node =
             let elemState = { accState with Current = node; Changed = false }
             let result = acceptReduction mode elemState (partialEval mode elemState)
+            let result = if chainedEnv then result else { result with Env = accState.Env }
             (result.Current :: accNodes, { result with Changed = accState.Changed || result.Changed })
 
         let nodes', state' = List.fold loop ([], { state with Changed = false }) nodes
