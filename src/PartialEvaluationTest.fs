@@ -72,6 +72,41 @@ let internal testPartialEvalPreservesUnknownConditionalMutableStruct (file: stri
                 failwith $"Expected a mutable struct and conditional assertion, got %s{PrettyPrinter.prettyPrint optimized}"
 
 
+let internal testPartialEvalPreservesUnknownMatchMutableStruct (file: string) =
+    match (Util.parseFile file) with
+    | Error(e) -> failwith $"Parsing failed: %s{e}"
+    | Ok(ast) ->
+        match (Typechecker.typecheck ast) with
+        | Error(es) -> failwith $"Typing failed: %s{formatErrors es}"
+        | Ok(tast) ->
+            let optimized = PartialEvaluation.optimize tast
+            Expect.isFalse (PartialEvaluation.containsPointer optimized)
+                           "Optimized AST must not contain interpreter pointers"
+            match optimized.Expr with
+            | AST.LetMut(_, _, { Expr = AST.LetT(_, _, _, { Expr = AST.Seq [matchExpr; assertion] }) }) ->
+                match matchExpr.Expr with
+                | AST.Match(_, [(_, _, leftCase); (_, _, rightCase)]) ->
+                    let isFieldWrite (value: int) (caseBody: AST.Node<_, _>) =
+                        match caseBody.Expr with
+                        | AST.Assign({ Expr = AST.FieldSelect({ Expr = AST.Var _ }, _) },
+                                     { Expr = AST.IntVal actual }) -> actual = value
+                        | _ -> false
+                    Expect.isTrue (isFieldWrite 1 leftCase && isFieldWrite 2 rightCase)
+                                   "Expected both match alternatives to retain their struct writes"
+                    match assertion.Expr with
+                    | AST.If({ Expr = AST.Eq(lhs, rhs) }, _, _) ->
+                        match lhs.Expr, rhs.Expr with
+                        | AST.FieldSelect({ Expr = AST.Var _ }, _), AST.IntVal 1 -> ()
+                        | _ ->
+                            failwith "Expected the assertion to depend on the mutable struct field"
+                    | _ ->
+                        failwith "Expected the assertion to remain conditional after the match"
+                | _ ->
+                    failwith "Expected the unknown match alternatives to remain residual"
+            | _ ->
+                failwith $"Expected a mutable struct, unknown match, and conditional assertion, got %s{PrettyPrinter.prettyPrint optimized}"
+
+
 let internal testPartialEvalRetainsLoop (file: string) =
     match (Util.parseFile file) with
     | Error(e) -> failwith $"Parsing failed: %s{e}"

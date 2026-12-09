@@ -257,6 +257,9 @@ let tests = testList "tests" [
         testCase "conditional mutable struct write" <| fun _ ->
             testPartialEvalPreservesUnknownConditionalMutableStruct
                 "tests/opt-partial-eval/pass/043-conditional-mutable-struct-write.hyg"
+        testCase "unknown match mutable struct write" <| fun _ ->
+            testPartialEvalPreservesUnknownMatchMutableStruct
+                "tests/opt-partial-eval/pass/049-conditional-mutable-struct-match-write.hyg"
     ]
 ]
 
