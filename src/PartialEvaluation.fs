@@ -77,29 +77,16 @@ let internal isSimpleValue (node: Node<'E, 'T>) =
 /// Whether a loop expression is pure, i.e., does not contain any side effects that are not tracked
 /// by the interpreter's runtime environment attached to the loop. Tracked local assignments are
 /// handled separately by classifyLoopEffects.
-let rec internal isPureLoop (node: Node<'E, 'T>) (env: Interpreter.RuntimeEnv<'E, 'T>) =
+let rec internal isPureLoop (node: Node<'E, 'T>) =
     match node.Expr with
     | Var _ | BoolVal _ | IntVal _ | FloatVal _ | StringVal _ | UnitVal -> true
     | Add (lhs, rhs) | Sub (lhs, rhs) | Mult (lhs, rhs) | Div (lhs, rhs) | Mod (lhs, rhs)
     | Min (lhs, rhs) | Max (lhs, rhs) | And (lhs, rhs) | Or (lhs, rhs)
     | Eq(lhs, rhs) | Less(lhs, rhs) | LessEq(lhs, rhs) | Greater(lhs, rhs) | GreaterEq(lhs, rhs) ->
-        isPureLoop lhs env && isPureLoop rhs env
-    | Not arg | Sqrt arg | Ascription (_, arg) | Type (_, _, arg) -> isPureLoop arg env
-    // | Copy arg -> isPureLoop arg env
-    // | ArrayLength target -> isPureLoop target env
-    // | ArrayElem(target, index) -> isPureLoop target env && isPureLoop index env
-    // | ArraySlice(target, start, length) -> isPureLoop target env &&
-    //                                        isPureLoop start env &&
-    //                                        isPureLoop length env
-    // | FieldSelect(target, _) -> isPureLoop target env
-    // | If(condition, ifTrue, ifFalse) -> isPureLoop condition env &&
-    //                                     isPureLoop ifTrue env &&
-    //                                     isPureLoop ifFalse env
-    // | LetRec(_, _, init, scope) | LetMut(_, init, scope)
-    // | Let(_, init, scope) | LetT(_, _, init, scope) ->
-    //     isPureLoop init env && isPureLoop scope env
+        isPureLoop lhs && isPureLoop rhs
+    | Not arg | Sqrt arg | Ascription (_, arg) | Type (_, _, arg) -> isPureLoop arg
     | Seq nodes ->
-        nodes |> List.forall (fun n -> isPureLoop n env)
+        nodes |> List.forall (fun n -> isPureLoop n)
     | Assign({ Expr = FieldSelect _}, _)
     | Assign({ Expr = ArrayElem _ }, _)
     | Print _ | PrintLn _ | ReadInt | ReadFloat
@@ -113,7 +100,7 @@ let rec internal classifyLoopEffects (env: Interpreter.RuntimeEnv<'E, 'T>)
     (node: Node<'E, 'T>): LoopBodyEffects =
     match node.Expr with
     | Assign({ Expr = Var name }, rhs) when Map.containsKey name env.Mutables
-                                            && isPureLoop rhs env ->
+                                            && isPureLoop rhs ->
         TrackedLocalWrites (Set.singleton name)
     | LetMut(name, init, scope) ->
         // Scope-aware effects for loop bodies containing a local mutable binding.
@@ -134,7 +121,7 @@ let rec internal classifyLoopEffects (env: Interpreter.RuntimeEnv<'E, 'T>)
         else
             let tracked = effects |> List.choose (function TrackedLocalWrites s -> Some s | _ -> None)
             TrackedLocalWrites (Set.unionMany tracked)
-    | _ when isPureLoop node env -> TrackedLocalWrites Set.empty
+    | _ when isPureLoop node -> TrackedLocalWrites Set.empty
     | _ -> UnmodeledEffects
 
 
@@ -333,8 +320,7 @@ let internal isStaticCandidate (state: OptResult<'E, 'T>) =
     isReductionSafe state && isSimpleValue state.Current
 
 
-/// Whether the AST node and any of its descendants are read-only, i.e., do not contain any mutable
-/// assignments or pointer dereferences. Conservative check that allows for pointer exploration.
+/// Whether the AST node and any of its descendants are admissible for pointer exploration.
 let rec isAdmissiblePointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) =
     match node.Expr with
     | UnitVal | BoolVal _ | IntVal _ | FloatVal _ | StringVal _ | Var _ -> true
@@ -371,7 +357,11 @@ let rec isAdmissiblePointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) 
         isAdmissiblePointerCandidate allowPointers value &&
         List.forall (fun (_, _, body) -> isAdmissiblePointerCandidate allowPointers body) cases
     | ReadInt | ReadFloat -> true
-    | Assign _ -> true
+    | Application(func, args) ->
+        isAdmissiblePointerCandidate allowPointers func &&
+        List.forall (isAdmissiblePointerCandidate allowPointers) args
+    | Assign (target, expr) -> isAdmissiblePointerCandidate allowPointers target &&
+                               isAdmissiblePointerCandidate allowPointers expr
     | _ -> false
 
 
@@ -398,9 +388,10 @@ let internal mayContinuePointerExploration (state: OptResult<'E, 'T>) =
 /// Ensures a checkpoint is only created when the node contains no pointers and the environment is
 /// safe for reduction (no I/O handlers and no mutables), thus necessarily compilable.
 let internal tryMakeCheckpoint node env =
-    if containsPointer node then
-        None
-    elif not (isPreservingIO env) || not (Map.isEmpty env.Mutables) then
+    if containsPointer node ||
+       not (isPreservingIO env) ||
+       not (Map.isEmpty env.Mutables)
+    then
         None
     else
         Some (PointerFreeCheckpoint(node, env))
@@ -791,7 +782,7 @@ and internal tryUnrollWhile (original: OptResult<'E, 'T>) (condition: Node<'E, '
     (body: Node<'E, 'T>): OptResult<'E, 'T> option * int =
     let rec loop candidate =
         let bodyEffects = classifyLoopEffects candidate.Env body
-        let condPurity = isPureLoop condition candidate.Env
+        let condPurity = isPureLoop condition
         if candidate.Fuel <= 0 || not condPurity || bodyEffects = UnmodeledEffects
         then None, candidate.Fuel
         else
@@ -820,7 +811,7 @@ and internal tryUnrollDoWhile (original: OptResult<'E, 'T>) (condition: Node<'E,
     (body: Node<'E, 'T>): OptResult<'E, 'T> option * int =
     let rec loop candidate =
         let loopEffects = classifyLoopEffects candidate.Env body
-        let condPurity = isPureLoop condition candidate.Env
+        let condPurity = isPureLoop condition
         if candidate.Fuel <= 0 || loopEffects = UnmodeledEffects || not condPurity
         then None, candidate.Fuel
         else
