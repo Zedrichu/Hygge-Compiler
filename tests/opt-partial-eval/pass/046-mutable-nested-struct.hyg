@@ -1,0 +1,3 @@
+let mutable outer = struct {inner = struct {value = 40}};
+outer.inner.value <- outer.inner.value + 2;
+println(outer.inner.value)
