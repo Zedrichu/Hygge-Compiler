@@ -1,0 +1,6 @@
+let arr = array(4, 0);
+let mutable i = 1;
+arrayElem(arr, i) <- { i <- 999; 42 };
+assert(i = 999);
+assert(arrayElem(arr, 1) = 42);
+assert(arrayElem(arr, 0) = 0)

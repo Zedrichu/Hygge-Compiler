@@ -1,0 +1,3 @@
+let arr = array(4, 1);
+let s = slice(arr, 0, 4);
+()
