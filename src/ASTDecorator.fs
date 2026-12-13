@@ -283,4 +283,4 @@ let rec internal decorateArrayBounds (genSymbol: string -> string) (node: Node<'
 let decorate (genSymbol: string -> string) (ast: UntypedAST): UntypedAST =
     ast
     |> decorateAssertions
-    // |> decorateArrayBounds genSymbol
+    |> decorateArrayBounds genSymbol

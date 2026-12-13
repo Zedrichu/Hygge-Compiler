@@ -879,16 +879,6 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
             /// Code for the 'rhs', leaving its result in the target+2 register
             let rhsCode = doCodegen {env with Target = env.Target + 2u} rhs
 
-            let indexOutBoundsCode =
-                let array' = {target with Expr = Var("~trg")}
-                let index' = {index with Expr = Var("~idx")}
-                let newStorage = env.VarStorage
-                                     .Add("~trg", Storage.Reg(Reg.r(env.Target)))
-                                     .Add("~idx", Storage.Reg(Reg.r(env.Target + 1u)))
-                let env' = {env with VarStorage = newStorage
-                                     Target = env.Target + 2u}
-                checkIndexOutOfBounds env' array' (index', index') node
-
             match (expandType node.Env target.Type) with
             | TArray _ ->
                 /// Offset of the selected index from the beginning of the array container region on heap
@@ -918,7 +908,7 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
                              (RV.MV(Reg.r(env.Target), Reg.r(env.Target + 2u)),
                               "Copying assigned value to target register")])
                 // Put everything together
-                arrTargetCode ++ indexCode ++ indexOutBoundsCode ++ offsetCode ++ rhsCode ++ assignCode
+                arrTargetCode ++ indexCode ++ offsetCode ++ rhsCode ++ assignCode
             | t ->
                 failwith $"BUG: array element modified on invalid object type: %O{t}"
         | _ ->
@@ -1319,15 +1309,6 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
         let arrayTargetCode = doCodegen env array
         let indexCode = doCodegen {env with Target = env.Target + 1u} index
 
-        let indexOutBoundsCode =
-            let array' = {array with Expr = Var("~trg")}
-            let index' = {index with Expr = Var("~idx")}
-            let newStorage = env.VarStorage
-                                 .Add("~trg", Storage.Reg(Reg.r(env.Target)))
-                                 .Add("~idx", Storage.Reg(Reg.r(env.Target + 1u)))
-            let env' = {env with VarStorage = newStorage
-                                 Target = env.Target + 2u}
-            checkIndexOutOfBounds env' array' (index', index') node
         /// Code to compute the element offset within array container memory
         let memorySetCode = Asm().AddText([
             // Register env.Target: array instance reference [length; data] -> array container pointer
@@ -1364,7 +1345,7 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
             | _, TInt
             | _ -> failwith $"BUG: element access on invalid target: %O{array.Type}"
 
-        arrayTargetCode ++ indexCode ++ indexOutBoundsCode ++ memorySetCode ++ elemAccessCode
+        arrayTargetCode ++ indexCode ++ memorySetCode ++ elemAccessCode
 
     | ArrayLength(target) ->
         /// To compile an array length operation, we first compile the array `target` pointer
@@ -1390,18 +1371,6 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
 
         /// Compile the parent array as target
         let parentCode = doCodegen { env with Target = env.Target + 2u } parent
-
-        let array' = {parent with Expr = Var("~parent")}
-        let startIdx' = {startIdx with Expr = Var("~idx_start")}
-        let endIdx' = {endIdx with Expr = Var("~idx_end")}
-
-        let newStorage = env.VarStorage
-                             .Add("~idx_start", Storage.Reg(Reg.r(env.Target)))
-                             .Add("~idx_end", Storage.Reg(Reg.r(env.Target + 1u)))
-                             .Add("~parent", Storage.Reg(Reg.r(env.Target + 2u)))
-        let env' = {env with VarStorage = newStorage
-                             Target = env.Target + 3u}
-        let indexOutBoundsCode = checkIndexOutOfBounds env' array' (startIdx', endIdx') node
 
         /// Assembly code to compute the updated data pointer of the slice based on start offset
         let dataPointerCode =
@@ -1435,15 +1404,15 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
                 ])
                 ++ (afterSysCall [Reg.a0] [])
 
-        /// Construct typed AST node for the resulting array slice length
-        let lengthNode = { node with Expr = Add({ node with Expr = Sub(endIdx', startIdx')
-                                                            Type = TInt },
-                                                { node with Expr = IntVal(1)
-                                                            Type = TInt })
-                                     Type = TInt }
-
-        /// Compile the array slice length in register `target+2`
-        let lengthCode = doCodegen { env' with Target = env.Target + 4u } lengthNode
+        /// Assembly code to compute the inclusive array slice length ((endIdx - startIdx) + 1)
+        /// in register `target+4`
+        let lengthCode =
+            Asm().AddText([
+                (RV.SUB(Reg.r(env.Target + 4u), Reg.r(env.Target + 1u), Reg.r(env.Target)),
+                 "Compute slice span (endIdx - startIdx)")
+                (RV.ADDI(Reg.r(env.Target + 4u), Reg.r(env.Target + 4u), Imm12(1)),
+                 "Compute inclusive slice length ((endIdx - startIdx) + 1)")
+            ])
 
         /// Code to store the length of the array at the beginning of the array struct memory
         let instanceFieldSetCode =
@@ -1458,7 +1427,7 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
                                      "Move slice object address to target register")
 
         startIndexCode ++ endIndexCode ++ parentCode
-            ++ indexOutBoundsCode ++ dataPointerCode ++ structAllocCode
+            ++ dataPointerCode ++ structAllocCode
             ++ lengthCode ++ instanceFieldSetCode ++ moveSliceObjectCode
 
     | Pointer _ ->
@@ -1998,85 +1967,6 @@ and internal closureConversion (env: CodegenEnv) (funLabel: string)
 
     storeFunctionCode ++ closCode ++ moveClosResult ++ plainFunctionCode
 
-and internal errorSegFaultNode (index: Node<TypingEnv, Type>) (node: Node<TypingEnv, Type>) =
-    let error = { node with
-                    Expr = Seq([
-                        {node with Expr = Print({node with
-                                                    Expr = StringVal($"SEGFAULT [{index.Pos.FileName}:{index.Pos.LineStart}:{index.Pos.ColStart}]: Array index out of bounds with value: ")
-                                                    Type = TString
-                                                })
-                                   Type = TUnit}
-                        {node with Expr = PrintLn(index)
-                                   Type = TUnit}
-                        {node with Expr = Assertion({node with Expr = BoolVal(false)
-                                                               Type = TBool})
-                                   Type = TUnit
-                                   Pos = node.Pos }
-                    ])
-                    Type = TUnit
-                    Pos = node.Pos
-                }
-    error
-and internal errorInvalidSlice (indexL: Node<TypingEnv, Type>, indexR: Node<TypingEnv, Type>) (node:Node<TypingEnv, Type>) =
-    let error = { node with
-                    Expr = Seq([
-                        {node with Expr = Print({node with
-                                                    Expr = StringVal($"Invalid Slice: [{indexL.Pos.FileName}:{indexL.Pos.LineStart}:{indexL.Pos.ColStart}]: Start index is higher than end index of slice: ")
-                                                    Type = TString
-                                                })
-                                   Type = TUnit}
-                        {node with Expr = PrintLn(indexL)
-                                   Type = TUnit}
-                        {node with Expr = PrintLn(indexR)
-                                   Type = TUnit}
-                        {node with Expr = Assertion({node with Expr = BoolVal(false)
-                                                               Type = TBool})
-                                   Type = TUnit
-                                   Pos = node.Pos }
-                    ])
-                    Type = TUnit
-                    Pos = node.Pos
-                }
-    error
-and internal checkIndexOutOfBounds env target (indexL, indexR) node: Asm =
-
-    // Create a node to check if index is greater than or equal to 0
-    let indexNonNegativeCheck = GreaterEq(indexL, {node with Expr = IntVal(0)})
-
-    // Create a node to check if index is less than array length
-    let indexLessThanLengthCheck = Less(indexR, {node with Expr = ArrayLength(target)})
-
-    // Create a node to check if left index is less or equal than right index
-    let leftIndexLessEqRightIndexCheck = LessEq(indexL, indexR)
-
-    let sliceNode = match indexL = indexR with
-                    | true -> { node with Expr = UnitVal
-                                          Type = TUnit }
-                    | false -> { node with Expr = If({ node with Expr = leftIndexLessEqRightIndexCheck
-                                                                 Type = TBool
-                                                                 Pos = node.Pos },
-                                                     { node with Expr = UnitVal
-                                                                 Type = TUnit },
-                                                     errorInvalidSlice (indexL, indexR) node)}
-
-    let indexOutOfBoundsCheck =
-            { node with
-                Expr = If({ node with Expr = indexNonNegativeCheck
-                                      Type = TBool
-                                      Pos = node.Pos },
-                          { node with Expr = If({ node with Expr = indexLessThanLengthCheck
-                                                            Type = TBool
-                                                            Pos = node.Pos },
-                                                sliceNode,
-                                                errorSegFaultNode indexR node)
-                                      Type = TUnit },
-                          errorSegFaultNode indexL node)
-                Type = TUnit
-                Pos = node.Pos
-            }
-
-    Asm().AddText (RV.COMMENT "Check: Array index out of bounds?") ++
-                                doCodegen env indexOutOfBoundsCheck
 
 /// Generate RISC-V assembly for the given AST.
 let codegen (node: TypedAST): Asm =

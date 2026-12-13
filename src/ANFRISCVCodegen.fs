@@ -597,7 +597,7 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
         let sourceFPReg, loadRes = loadFloatVar env vname []
 
         /// Register holding the target and ANF codegen result to load it
-        let targetFPReg, targetLoadRes = loadFloatVar env env.TargetVar [vname]
+        let targetFPReg, targetLoadRes = loadFloatVar loadRes.Env env.TargetVar [vname]
 
         /// Assembly code to load the source value into the target
         let moveCode = Asm(RV.FMV_S(targetFPReg, sourceFPReg), $"Copy: {vname} <- {env.TargetVar}")
@@ -610,7 +610,7 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
         let sourceReg, loadRes = loadIntVar env vname []
 
         /// Register holding the target and ANF codegen result to load it
-        let targetReg, targetLoadRes = loadIntVar env env.TargetVar [vname]
+        let targetReg, targetLoadRes = loadIntVar loadRes.Env env.TargetVar [vname]
 
         /// Assembly code to load the source value into the target
         let moveCode = Asm(RV.MV(targetReg, sourceReg), $"Copy: {vname} <- {env.TargetVar}")
@@ -1420,26 +1420,6 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
             /// Register holding the selected index for writing the array element and ANF code to load it
             let indexReg, indexLoadRes = loadIntVar arrayLoadRes.Env indexVarName [arrayVarName]
 
-            let boundErrorLabel = Util.genSymbol "index_out_of_bound_error"
-            let checkPassLabel = Util.genSymbol "bound_check_pass"
-
-            /// Assembly code for verifying index bounds
-            let boundsCheckCode = Asm([
-                (RV.ADDI(Reg.sp, Reg.sp, Imm12(-4)), "Allocate stack space")
-                (RV.SW(arrayReg, Imm12(0), Reg.sp), "Save array pointer on stack")
-                (RV.LW(arrayReg, Imm12(0), arrayReg), "Load length from array struct (1st field)")
-                (RV.BGE(indexReg, arrayReg, boundErrorLabel), "Check index >= length")
-                (RV.BLTZ(indexReg, boundErrorLabel), "Check index < 0")
-                (RV.J(checkPassLabel), "Continue if bound checks are satisfied")
-                (RV.LABEL(boundErrorLabel), "")
-                (RV.LI(Reg.a7, 93), "RARS syscall: Exit2")
-                (RV.LI(Reg.a0, RISCVCodegen.assertExitCode), "Assertion violation exit code")
-                (RV.ECALL, "")
-                (RV.LABEL(checkPassLabel), "")
-                (RV.LW(arrayReg, Imm12(0), Reg.sp), "Restore array pointer from stack")
-                (RV.ADDI(Reg.sp, Reg.sp, Imm12(4)), "Deallocate stack space")
-            ])
-
             /// ANF codegen result for modifying the selected array element
             let elementModifyRes =
                 match expandType arrTarget.Env arrTarget.Type with
@@ -1533,7 +1513,6 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
 
             { Asm = arrayLoadRes.Asm
                     ++ indexLoadRes.Asm
-                    ++ boundsCheckCode
                     ++ elementModifyRes.Asm
               Env = elementModifyRes.Env }
         | _ -> failwith $"ANF Assignment not yet implemented for {lhs.Expr}"
@@ -1968,26 +1947,6 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
         /// Register holding the selected index for reading the array element and ANF code to load it
         let indexReg, indexLoadRes = loadIntVar arrayLoadRes.Env indexVarName [arrayVarName]
 
-        let boundErrorLabel = Util.genSymbol "index_out_of_bound_error"
-        let checkPassLabel = Util.genSymbol "bound_check_pass"
-
-        /// Assembly code for verifying index bounds
-        let boundsCheckCode = Asm([
-            (RV.ADDI(Reg.sp, Reg.sp, Imm12(-4)), "Allocate stack space")
-            (RV.SW(arrayReg, Imm12(0), Reg.sp), "Save array pointer on stack")
-            (RV.LW(arrayReg, Imm12(0), arrayReg), "Load length from array struct (1st field)")
-            (RV.BGE(indexReg, arrayReg, boundErrorLabel), "Check index >= length")
-            (RV.BLTZ(indexReg, boundErrorLabel), "Check index < 0")
-            (RV.J(checkPassLabel), "Continue if bound checks are satisfied")
-            (RV.LABEL(boundErrorLabel), "")
-            (RV.LI(Reg.a7, 93), "RARS syscall: Exit2")
-            (RV.LI(Reg.a0, RISCVCodegen.assertExitCode), "Assertion violation exit code")
-            (RV.ECALL, "")
-            (RV.LABEL(checkPassLabel), "")
-            (RV.LW(arrayReg, Imm12(0), Reg.sp), "Restore array pointer from stack")
-            (RV.ADDI(Reg.sp, Reg.sp, Imm12(4)), "Deallocate stack space")
-        ])
-
         let elementLoadRes, elementAccessCode =
             match expandType arrTarget.Env arrTarget.Type with
             | TArray t when isSubtypeOf arrTarget.Env t TUnit ->
@@ -2051,7 +2010,6 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
 
         { Asm = arrayLoadRes.Asm
                 ++ indexLoadRes.Asm
-                ++ boundsCheckCode
                 ++ elementLoadRes.Asm
                 ++ elementAccessCode
           Env = elementLoadRes.Env }
