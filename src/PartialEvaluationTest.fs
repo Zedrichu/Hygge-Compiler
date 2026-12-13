@@ -61,7 +61,8 @@ let internal testPartialEvalPreservesUnknownConditionalMutableStruct (file: stri
             match optimized.Expr with
             | AST.LetMut(_, _, { Expr = AST.Seq [_; assertion] }) ->
                 match assertion.Expr with
-                | AST.If({ Expr = AST.Eq(lhs, rhs) }, _, _) ->
+                | AST.If({ Expr = AST.Eq(lhs, rhs) }, _, _)
+                | AST.Assertion({ Expr = AST.Eq(lhs, rhs) }) ->
                     match lhs.Expr, rhs.Expr with
                     | AST.FieldSelect({ Expr = AST.Var _ }, _), AST.IntVal 1 -> ()
                     | _ ->
@@ -94,7 +95,8 @@ let internal testPartialEvalPreservesUnknownMatchMutableStruct (file: string) =
                     Expect.isTrue (isFieldWrite 1 leftCase && isFieldWrite 2 rightCase)
                                    "Expected both match alternatives to retain their struct writes"
                     match assertion.Expr with
-                    | AST.If({ Expr = AST.Eq(lhs, rhs) }, _, _) ->
+                    | AST.If({ Expr = AST.Eq(lhs, rhs) }, _, _)
+                    | AST.Assertion({ Expr = AST.Eq(lhs, rhs) }) ->
                         match lhs.Expr, rhs.Expr with
                         | AST.FieldSelect({ Expr = AST.Var _ }, _), AST.IntVal 1 -> ()
                         | _ ->
