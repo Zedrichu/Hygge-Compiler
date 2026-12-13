@@ -5,70 +5,6 @@ module Util
 let nl = System.Environment.NewLine
 
 
-/// Return the list of tokens in the given file
-let lexFile (fileName: string): Result<list<Parser.token>, string> =
-    try
-        use textReader = new System.IO.StreamReader(fileName)
-        let lexbuf = (Lexer.LexBuffer<char>.FromTextReader textReader)
-        lexbuf.EndPos <- { pos_fname = fileName
-                           pos_lnum = 0
-                           pos_orig_lnum = 0
-                           pos_bol = 0
-                           pos_cnum = 0
-                         }
-
-        // Recursively accumulate tokens in a list, until EOF is reached.
-        let rec lexTokens (toks: list<Parser.token>): list<Parser.token> =
-            let token = Lexer.tokenize lexbuf
-            if token <> Parser.token.EOF then
-                // Note that newest tokens are prepended (for performance)
-                lexTokens (token :: toks)
-            else
-                // Reverse the list of tokens, so newest tokens come last
-                List.fold (fun acc elem -> elem :: acc) [] (token :: toks)
-
-        try
-            Ok(lexTokens [])
-        with e ->
-            let pos = lexbuf.EndPos
-            let line = pos.Line
-            let column = pos.Column
-            let message = e.Message
-            let _lastToken = System.String(lexbuf.Lexeme)
-            // Note: internal line & column numbers start from 0
-            Error $"%s{fileName}:%d{line+1}:%d{column}: %s{message}"
-
-    with // Top-level exception, possibly thrown by StreamReader creation
-    | e -> Error e.Message
-
-
-/// Parse the given file.
-let parseFile (fileName: string): Result<AST.UntypedAST, string> =
-    try
-        use textReader = new System.IO.StreamReader(fileName)
-        let lexbuf = (Lexer.LexBuffer<char>.FromTextReader textReader)
-        lexbuf.EndPos <- { pos_fname = fileName
-                           pos_lnum = 0
-                           pos_orig_lnum = 0
-                           pos_bol = 0
-                           pos_cnum = 0
-                         }
-
-        try
-            Ok (Parser.program Lexer.tokenize lexbuf)
-        with e ->
-            let pos = lexbuf.EndPos
-            let line = pos.Line
-            let column = pos.Column
-            let message = e.Message
-            let lastToken = System.String(lexbuf.Lexeme)
-            // Note: internal line & column numbers start from 0
-            Error $"%s{fileName}:%d{line+1}:%d{column}: %s{message} (last-seen token: '%s{lastToken}')"
-
-    with // Top-level exception, possibly thrown by StreamReader creation
-    | e -> Error e.Message
-
-
 /// Format a message (e.g. an error message) with a position in the given file.
 let formatMsg (pos: AST.Position, msg: string): string =
     $"%s{pos.FileName}%s{pos.Format}: %s{msg}"
@@ -170,3 +106,68 @@ let genSymbolId (symbol: string): int =
             // We return the symbol position in 'knownSymsWithIds' as unique id
             id + 1
     )
+
+
+/// Return the list of tokens in the given file
+let lexFile (fileName: string): Result<list<Parser.token>, string> =
+    try
+        use textReader = new System.IO.StreamReader(fileName)
+        let lexbuf = (Lexer.LexBuffer<char>.FromTextReader textReader)
+        lexbuf.EndPos <- { pos_fname = fileName
+                           pos_lnum = 0
+                           pos_orig_lnum = 0
+                           pos_bol = 0
+                           pos_cnum = 0
+                         }
+
+        // Recursively accumulate tokens in a list, until EOF is reached.
+        let rec lexTokens (toks: list<Parser.token>): list<Parser.token> =
+            let token = Lexer.tokenize lexbuf
+            if token <> Parser.token.EOF then
+                // Note that newest tokens are prepended (for performance)
+                lexTokens (token :: toks)
+            else
+                // Reverse the list of tokens, so newest tokens come last
+                List.fold (fun acc elem -> elem :: acc) [] (token :: toks)
+
+        try
+            Ok(lexTokens [])
+        with e ->
+            let pos = lexbuf.EndPos
+            let line = pos.Line
+            let column = pos.Column
+            let message = e.Message
+            let _lastToken = System.String(lexbuf.Lexeme)
+            // Note: internal line & column numbers start from 0
+            Error $"%s{fileName}:%d{line+1}:%d{column}: %s{message}"
+
+    with // Top-level exception, possibly thrown by StreamReader creation
+    | e -> Error e.Message
+
+
+/// Parse the given file.
+let parseFile (fileName: string): Result<AST.UntypedAST, string> =
+    try
+        use textReader = new System.IO.StreamReader(fileName)
+        let lexbuf = (Lexer.LexBuffer<char>.FromTextReader textReader)
+        lexbuf.EndPos <- { pos_fname = fileName
+                           pos_lnum = 0
+                           pos_orig_lnum = 0
+                           pos_bol = 0
+                           pos_cnum = 0
+                         }
+
+        try
+            let parsed = Parser.program Lexer.tokenize lexbuf
+            Ok (parsed |> ASTDecorator.decorate genSymbol)
+        with e ->
+            let pos = lexbuf.EndPos
+            let line = pos.Line
+            let column = pos.Column
+            let message = e.Message
+            let lastToken = System.String(lexbuf.Lexeme)
+            // Note: internal line & column numbers start from 0
+            Error $"%s{fileName}:%d{line+1}:%d{column}: %s{message} (last-seen token: '%s{lastToken}')"
+
+    with // Top-level exception, possibly thrown by StreamReader creation
+    | e -> Error e.Message

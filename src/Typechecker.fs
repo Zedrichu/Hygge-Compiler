@@ -172,10 +172,10 @@ let rec isSubtypeWithAssumption (A: Set<Type * Type>) (env: TypingEnv) (t1: Type
     match (t1, t2) with
     // <> [TSubA-Refl] rule: any type is a subtype of itself
     | t1, t2 when t1 = t2 -> true
-    
+
     // <> [TSubA-Assume] rule: if (t1, t2) is in the set of assumptions A, then t1 is a subtype of t2
     | pair when Set.contains pair A -> true
-    
+
     // <> [TSubA-Var-L] rule: handle case where t1 is a type variable
     | TVar(name), t2 ->
         // Introduce the current pair to assumptions to avoid infinite recursion
@@ -188,7 +188,7 @@ let rec isSubtypeWithAssumption (A: Set<Type * Type>) (env: TypingEnv) (t1: Type
         let extA = Set.add (t1, TVar(name)) A
         // Expand the type variable and subtype recursively, crash if type `name` is not defined
         isSubtypeWithAssumption extA env t1 env.TypeVars[name]
-    
+
     // <> [TSubA-Struct] rule: handle struct subtyping with assumptions
     | TStruct(fields1), TStruct(fields2) ->
         // A subtype struct must have at least the same fields of the supertype
@@ -254,7 +254,7 @@ let unionLabelMerger (fn: TypingEnv -> Position -> Type -> Type -> Result<Type, 
     // Create maps of labels to types for each union
     let map1 = Map.ofList union1
     let map2 = Map.ofList union2
-    
+
     // Helper function to merge labels from both unions: take LUB of types if exists in both, else the original type
     let merger (label: string): Result<string * Type, TypeErrors> =
         match (map1.TryFind label, map2.TryFind label) with
@@ -265,37 +265,37 @@ let unionLabelMerger (fn: TypingEnv -> Position -> Type -> Type -> Result<Type, 
                 Ok(label, lubType)
             | Error errorValue -> Error errorValue
         | None, Some(t1)
-        | Some(t1), None -> 
+        | Some(t1), None ->
             // If the label is present only in a single union, take its own type
             Ok(label, t1)
         | _ -> failwith "Error: label must exist in at least one union type"
-    
+
     iterator |> List.map merger
-    
+
 let fieldMerger (fn: TypingEnv -> Position -> Type -> Type -> Result<Type, TypeErrors>)
                 (env: TypingEnv) (pos: Position) (struct1: List<string * Type* bool>) (struct2: List<string * Type * bool>)
                 (iterator: List<string>) : List<Result<string * Type * bool, TypeErrors>> =
     // Split fields into names, types and muts
     let names1, types1, muts1 = List.unzip3 struct1
     let names2, types2, muts2 = List.unzip3 struct2
-    
+
     // Compute maps for easy lookup of names to types and mutability
     let nameMap1 = Map.ofList (List.zip names1 (List.zip types1 muts1))
     let nameMap2 = Map.ofList (List.zip names2 (List.zip types2 muts2))
-    
+
     let fieldMerger (name:string) : Result<string * Type * bool, TypeErrors> =
         let type1, isMutable1 = nameMap1[name]
         let type2, isMutable2 = nameMap2[name]
-        
+
         // Compute mutability of LUB field: supertype is mutable if both are mutable
         let lubMut = isMutable1 && isMutable2
-        
+
         match fn env pos type1 type2 with
         | Ok(lubType) ->
             // If the LUB of the field types is successful, return the field name and LUB type
             Ok(name, lubType, lubMut)
         | Error(es) -> Error(es)
-    
+
     iterator |> List.map fieldMerger
 
 
@@ -304,23 +304,23 @@ let rec leastUpperBound (env: TypingEnv) (pos: Position) (t: Type) (tp: Type): R
     match (t, tp) with
     | sub, super when isSubtypeOf env sub super -> Ok(super)
     | super, sub when isSubtypeOf env sub super -> Ok(super)
-    
+
     | TUnion(cases1), TUnion(cases2) -> // <> LUB: union of all labelled cases
         // Merge the case labels from both union types - all unique labels
         let allLabels: Set<string> =
             Set.union (Set.ofList (List.map fst cases1)) (Set.ofList (List.map fst cases2))
-        
+
         // Apply the merger function to all labels and collect the results
         let lubCases = allLabels
                        |> Set.toList
                        |> unionLabelMerger leastUpperBound env pos cases1 cases2
-                       
+
         let errors = collectErrors lubCases
-        if errors.IsEmpty then 
+        if errors.IsEmpty then
             Ok(TUnion(List.map getOkValue lubCases))
-        else 
+        else
             Error(errors)
-        
+
     | TStruct(fields1), TStruct(fields2) -> // <> LUB: intersection of all fields, respecting order
         // Retrieve list of field names across the 2 structs
         let names1 = List.map (fun (name, _, _) -> name) fields1
@@ -328,7 +328,7 @@ let rec leastUpperBound (env: TypingEnv) (pos: Position) (t: Type) (tp: Type): R
 
         // Intersection of field names
         let commonFieldNames: Set<string> = Set.intersect (Set.ofList names1) (Set.ofList names2)
-        
+
         if Set.isEmpty commonFieldNames
         then // if no common fields exist, no LUB can be computed
             Error([(pos, $"cannot compute LUB of structs with no common fields: %O{t} and %O{tp}")])
@@ -336,16 +336,16 @@ let rec leastUpperBound (env: TypingEnv) (pos: Position) (t: Type) (tp: Type): R
             let lubFields = commonFieldNames
                             |> Set.toList
                             |> fieldMerger leastUpperBound env pos fields1 fields2
-            
+
             let errors = collectErrors lubFields
-            if errors.IsEmpty then 
+            if errors.IsEmpty then
                 Ok(TStruct(List.map getOkValue lubFields))
-            else 
+            else
                 Error(errors)
 
     | TArray(arr1), TArray(arr2) -> // <> LUB: array of LUB of element types
         match (leastUpperBound env pos arr1 arr2) with
-        | Ok(lubType) -> 
+        | Ok(lubType) ->
             // If the LUB of the array types is successful, return an array type with the LUB type
             Ok(TArray(lubType))
         | Error(es) -> Error(es)
@@ -355,17 +355,17 @@ let rec leastUpperBound (env: TypingEnv) (pos: Position) (t: Type) (tp: Type): R
         // For functions with same arity:
         // - Arguments are contravariant: GLB of argument types - the most precise subtype of both (+ specific)
         // - Return types are covariant: LUB of return types - the most precise supertype of both (+ general)
-        
+
         let argLubs = List.map2 (greatestLowerBound env pos) args1 args2
         let retLub = leastUpperBound env pos ret1 ret2
-        
+
         let errors = collectErrors (argLubs @ [retLub])
         if errors.IsEmpty then
             let lubArgs = List.map getOkValue argLubs
             let lubRet = getOkValue retLub
             Ok(TFun(lubArgs, lubRet))
         else
-            Error(errors)        
+            Error(errors)
     | _ -> Error [(pos, $"cannot compute LUB of types %O{t} and %O{tp}")]
 
 /// Compute the greatest lower bound (GLB) of two types - the most precise subtype of both.
@@ -373,30 +373,30 @@ and greatestLowerBound (env: TypingEnv) (pos: Position) (t1: Type) (t2: Type): R
     match (t1, t2) with
     | sub, super when isSubtypeOf env sub super -> Ok(sub)
     | super, sub when isSubtypeOf env sub super -> Ok(sub)
-    
+
     | TArray(arr1), TArray(arr2) -> // <> GLB: array of GLB of element types
         match (greatestLowerBound env pos arr1 arr2) with
-        | Ok(glbType) -> 
+        | Ok(glbType) ->
             // If the GLB of the array types is successful, return an array type with the GLB type
             Ok(TArray(glbType))
         | Error(es) -> Error(es)
-    
+
     | TUnion(cases1), TUnion(cases2) -> // <> GLB: intersection of all labelled cases
         // Merge the case labels from both union types - all unique labels
         let commonLabels: Set<string> =
             Set.intersect (Set.ofList (List.map fst cases1)) (Set.ofList (List.map fst cases2))
-        
+
         // Apply the merger function to all common labels and collect the results
         let glbCases = commonLabels
                        |> Set.toList
                        |> unionLabelMerger greatestLowerBound env pos cases1 cases2
 
         let errors = collectErrors glbCases
-        if errors.IsEmpty then 
+        if errors.IsEmpty then
             Ok(TUnion(List.map getOkValue glbCases))
-        else 
+        else
             Error(errors)
-            
+
     | TStruct(fields1), TStruct(fields2) -> // <> GLB: union of all fields, respecting order
         // Retrieve list of field names across the 2 structs
         let names1 = List.map (fun (name, _, _) -> name) fields1
@@ -404,7 +404,7 @@ and greatestLowerBound (env: TypingEnv) (pos: Position) (t1: Type) (t2: Type): R
 
         // Intersection of field names
         let allFieldNames: Set<string> = Set.intersect (Set.ofList names1) (Set.ofList names2)
-        
+
         if Set.isEmpty allFieldNames
         then // if no common fields exist, no LUB can be computed
             Error([(pos, $"cannot compute LUB of structs with no common fields: %O{t1} and %O{t2}")])
@@ -412,30 +412,30 @@ and greatestLowerBound (env: TypingEnv) (pos: Position) (t1: Type) (t2: Type): R
             let lubFields = allFieldNames
                             |> Set.toList
                             |> fieldMerger greatestLowerBound env pos fields1 fields2
-            
+
             let errors = collectErrors lubFields
-            if errors.IsEmpty then 
+            if errors.IsEmpty then
                 Ok(TStruct(List.map getOkValue lubFields))
-            else 
+            else
                 Error(errors)
-    
+
     | TFun(args1, ret1), TFun(args2, ret2) when args1.Length = args2.Length ->
         // <> GLB: function with LUB of argument types and GLB of return types
         // For functions with same arity:
         // - Arguments are contravariant: LUB of argument types - the most precise supertype of both (+ specific)
         // - Return types are covariant: GLB of return types - the most precise subtype of both (+ general)
-        
+
         let argLubs = List.map2 (leastUpperBound env pos) args1 args2
         let retLub = greatestLowerBound env pos ret1 ret2
-        
+
         let errors = collectErrors (argLubs @ [retLub])
         if errors.IsEmpty then
             let lubArgs = List.map getOkValue argLubs
             let lubRet = getOkValue retLub
             Ok(TFun(lubArgs, lubRet))
         else
-            Error(errors)   
-    
+            Error(errors)
+
     // For other combinations, GLB might not exist
     | _ -> Error([(pos, $"cannot compute GLB of types %O{t1} and %O{t2}")])
 
@@ -914,7 +914,7 @@ let rec internal typer (env: TypingEnv) (node: UntypedAST): TypingResult =
                      Expr = ArrayLength(ttarget) }
             | _ -> Error([(node.Pos, $"cannot access array length on expression of type %O{ttarget.Type}")])
         | Error(es) -> Error(es)
-        
+
     //Copy of structures
     //Arg needs to be of struct type
     | Copy(arg) ->
@@ -925,7 +925,7 @@ let rec internal typer (env: TypingEnv) (node: UntypedAST): TypingResult =
                 Ok{ Pos = node.Pos; Env = env; Type = targ.Type; Expr = Copy(targ) }
             | _ -> Error([(node.Pos, $"Cannot copy expression of type %O{targ.Type}. Only struct types can be copied")])
         | Error(es) -> Error(es)
-        
+
 
     | UnionCons(label, expr) ->
         match (typer env expr) with
@@ -948,14 +948,14 @@ let rec internal typer (env: TypingEnv) (node: UntypedAST): TypingResult =
                 | TUnion(unionCases) ->
                     let unionLabels, unionTypes = List.unzip unionCases
                     let matchLabels, _, _ = List.unzip3 matchCases
-                    
+
                     /// Mapper function to verify that all labels in the matched expression union type are covered
                     let verifyUnionCase (label: string): Result<string, TypeErrors> =
                         if List.contains label matchLabels
                         then Ok(label)
                         else Error([(expr.Pos, $"union case not covered in pattern-matching: %s{label}")])
                     let coveredCases = List.map verifyUnionCase unionLabels
-                    
+
                     /// The function 'caseTyper' is mapped over all
                     /// 'matchCases': it looks for the matched label in
                     /// 'unionLabels', extracts the corresponding type from
@@ -972,14 +972,14 @@ let rec internal typer (env: TypingEnv) (node: UntypedAST): TypingResult =
                         | None -> Error([(cont.Pos, $"invalid match case: %s{label}")])
                     /// Typed continuations (possibly with errors)
                     let rawTypedConts = List.map caseTyper matchCases
-                    
+
                     /// Typing errors in continuations
                     let errors = (collectErrors rawTypedConts) @ (collectErrors coveredCases)
                     if errors.IsEmpty then
                         /// Typed continuations, without errors
                         let typedConts = List.map getOkValue rawTypedConts
-                        
-                        try 
+
+                        try
                             /// Desired type for all union cases - LUB of all continuation types
                             let matchType = typedConts
                                             |> List.map _.Type
@@ -1127,7 +1127,7 @@ and internal printArgTyper descr pos (env: TypingEnv) (arg: UntypedAST): Result<
     match (typer env arg) with
     | Ok(targ) when List.exists (isSubtypeOf env targ.Type) printables ->
         Ok(targ)
-    | Ok(targ) when (isPrintableType (expandType targ.Env targ.Type))-> 
+    | Ok(targ) when (isPrintableType (expandType targ.Env targ.Type))->
         Ok(targ)
     | Ok(targ) ->
         Error([(pos, $"%s{descr}: expected argument of a type among "

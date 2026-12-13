@@ -291,6 +291,42 @@ let rec internal containsLoop (node: Node<'E, 'T>) =
     | _ -> false
 
 
+/// Whether the AST node contains an escaping assignment or function application that may mutate
+/// outer variables or heap state. Writes to variables declared via a nested `LetMut` inside this
+/// expression do not escape and are ignored (heap writes are still treated conservatively).
+let internal mayMutateState (node: Node<'E, 'T>): bool =
+    let rec check (localMutables: Set<string>) (n: Node<'E, 'T>): bool =
+        match n.Expr with
+        | Assign ({ Expr = Var name }, rhs) when Set.contains name localMutables ->
+            check localMutables rhs
+        | Assign _ | Application _ -> true
+        | UnitVal | BoolVal _ | IntVal _ | FloatVal _ | StringVal _
+        | Var _ | ReadInt | ReadFloat | Pointer _ | Lambda _ -> false
+        | Sqrt arg | Not arg | Print arg | PrintLn arg | Ascription (_, arg)
+        | Assertion arg | Type (_, _, arg) | FieldSelect (arg, _)
+        | ArrayLength arg | Copy arg | UnionCons (_, arg) ->
+            check localMutables arg
+        | Add (l, r) | Sub (l, r) | Mult (l, r) | Div (l, r) | Mod (l, r)
+        | Min (l, r) | Max (l, r) | And (l, r) | Or (l, r)
+        | Eq (l, r) | Less (l, r) | LessEq (l, r) | Greater (l, r) | GreaterEq (l, r)
+        | While (l, r) | DoWhile (l, r) | ArrayCons (l, r) | ArrayElem (l, r) ->
+            check localMutables l || check localMutables r
+        | LetMut (name, init, scope) ->
+            check localMutables init || check (Set.add name localMutables) scope
+        | Let (name, init, scope) | LetT (name, _, init, scope) | LetRec (name, _, init, scope) ->
+            check localMutables init || check (Set.remove name localMutables) scope
+        | If (c, t, e) | ArraySlice (c, t, e) ->
+            check localMutables c || check localMutables t || check localMutables e
+        | Seq nodes ->
+            List.exists (check localMutables) nodes
+        | StructCons fields ->
+            List.exists (fun (_, e) -> check localMutables e) fields
+        | Match (e, cases) ->
+            check localMutables e
+            || List.exists (fun (_, varName, body) -> check (Set.remove varName localMutables) body) cases
+    check Set.empty node
+
+
 /// Whether the runtime environment has no I/O handlers, allowing safe reduction of expressions.
 let internal isPreservingIO(env: Interpreter.RuntimeEnv<'E, 'T>) =
     Option.isNone env.Reader && Option.isNone env.Printer
@@ -485,17 +521,27 @@ and internal partialEvalChildren (mode: ExplorationMode)
                 let ifFalseState = { condition' with Current = ifFalse; Changed = false }
                 acceptReduction mode { ifFalseState with Changed = true } (partialEval mode ifFalseState)
             | _ ->
-                let ifTrueState = { condition' with Current = ifTrue; Changed = false }
+                // If either unknown branch may mutate variables or heap state, evaluate both
+                // branches in an immutable, pointer-free environment and invalidate mutable/heap
+                // assumptions afterwards so writes are neither folded away nor observed as stale.
+                let branchEnv =
+                    if mayMutateState ifTrue || mayMutateState ifFalse then
+                        { condition'.Env with Mutables = Map.empty
+                                              Heap = Map.empty
+                                              PtrInfo = Map.empty }
+                    else
+                        condition'.Env
+                let ifTrueState = { condition' with Env = branchEnv; Current = ifTrue; Changed = false }
                 let ifTrueState' = acceptReduction mode ifTrueState (partialEval mode ifTrueState)
 
-                let ifFalseState = { condition' with Current = ifFalse; Changed = false }
+                let ifFalseState = { ifTrueState' with Env = branchEnv; Current = ifFalse; Changed = false }
                 let ifFalseState' = acceptReduction mode ifFalseState (partialEval mode ifFalseState)
 
                 let changed = condition'.Changed || ifTrueState'.Changed || ifFalseState'.Changed
                 let rebuilt = { node with Expr = If(condition'.Current,
                                                     ifTrueState'.Current,
                                                     ifFalseState'.Current) }
-                let rebuiltState = { condition' with Current = rebuilt; Changed = changed }
+                let rebuiltState = { ifFalseState' with Env = branchEnv; Current = rebuilt; Changed = changed }
                 retryParentReduction mode changed rebuiltState
         | Seq nodes ->
             let nodes', state' = reduceList true mode nodes state
@@ -678,14 +724,25 @@ and internal partialEvalChildren (mode: ExplorationMode)
             match match'.Current.Expr with
             | Match(expr', tuples') ->
                 let caseLabels, caseVars, caseBodies = tuples' |> List.unzip3
-                let cases, casesState = reduceList false mode caseBodies match'
+                // If any unknown match case may mutate variables or heap state, evaluate all
+                // cases in an immutable, pointer-free environment and invalidate mutable/heap
+                // assumptions afterwards so writes are neither folded away nor observed as stale.
+                let branchEnv =
+                    if List.exists mayMutateState caseBodies then
+                        { match'.Env with Mutables = Map.empty
+                                          Heap = Map.empty
+                                          PtrInfo = Map.empty }
+                    else
+                        match'.Env
+                let cases, casesState = reduceList false mode caseBodies { match' with Env = branchEnv }
                 let cases', casesState' = if strictGuard casesState || tolerantGuard casesState.Env
-                                          then (cases, casesState) else (caseBodies, match')
+                                          then (cases, casesState) else (caseBodies, { match' with Env = branchEnv })
 
                 let tuples'' = List.zip3 caseLabels caseVars cases'
                 let rebuiltNode = { match'.Current with Expr = Match(expr', tuples'') }
-                let rebuiltState = { match' with Current = rebuiltNode
-                                                 Changed = match'.Changed || casesState'.Changed }
+                let rebuiltState = { casesState' with Env = branchEnv
+                                                      Current = rebuiltNode
+                                                      Changed = match'.Changed || casesState'.Changed }
                 retryParentReduction mode (match'.Changed || casesState'.Changed) rebuiltState
             | _ -> reducedMatch
         | _ -> { state with Changed = false }
@@ -763,9 +820,11 @@ and internal retryParentReduction (mode: ExplorationMode) (childrenChanged: bool
 and internal residualizeLoop (mode: ExplorationMode) (node: Node<'E, 'T>) (cond: Node<'E, 'T>)
                              (body: Node<'E, 'T>) rebuilder
                              (state: OptResult<'E, 'T>): OptResult<'E, 'T> =
-    // Perform partial reductions in immutable environment to avoid substituting
-    // mutable values into the residual condition of the loop.
-    let analysisEnv = { state.Env with Mutables = Map.empty }
+    // Perform partial reductions in an immutable, pointer-free environment to avoid substituting
+    // mutable values or mutating heap state inside the residual loop.
+    let analysisEnv = { state.Env with Mutables = Map.empty
+                                       Heap = Map.empty
+                                       PtrInfo = Map.empty }
 
     let condState = { state with Env = analysisEnv; Current = cond; Changed = false }
     let cond' = acceptReduction mode condState (partialEval mode condState)

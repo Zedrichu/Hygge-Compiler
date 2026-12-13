@@ -22,7 +22,7 @@
     <Compile Include="src/AST.fs" />
     <Compile Include="src/SourceRepository.fs" />
     <Compile Include="src/ASTUtil.fs" />
-    <Compile Include="src\ParserConfig.fs" />
+    <Compile Include="src/ParserConfig.fs" />
     <!-- Lexer and parser generation -->
     <PackageReference Include="FsLexYacc" Version="11.3.0" />
     <FsYacc Include="src/Parser.fsy">
@@ -34,6 +34,7 @@
     <Compile Include="src/Parser.fsi" />
     <Compile Include="src/Parser.fs" />
     <Compile Include="src/Lexer.fs" />
+    <Compile Include="src/ASTDecorator.fs" />
     <Compile Include="src/Util.fs" />
     <Compile Include="src/ANF.fs" />
     <Compile Include="src/Type.fs" />

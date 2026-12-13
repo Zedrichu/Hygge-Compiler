@@ -156,7 +156,7 @@ let rec subst (node: Node<'E,'T>) (var: string) (sub: Node<'E,'T>): Node<'E,'T> 
 
     | ArrayElem(target, index) ->
         {node with Expr = ArrayElem((subst target var sub), (subst index var sub))}
-        
+
     | Copy(arg) ->
         {node with Expr = Copy(subst arg var sub)}
 
@@ -370,7 +370,7 @@ let mapUnion (map1: Map<'K, 'V>) (map2: Map<'K, 'V>) =
 let mapDifference (map1: Map<'Key, 'T>) (map2: Map<'Key, 'U>) =
     Map.filter (fun k _ -> not (Map.containsKey k map2)) map1
 
-/// Compute the set of free variables in the given AST node.  
+/// Compute the set of free variables in the given AST node.
 /// (node) -> Map[name, (node)]
 let rec freeVarsMap (node: Node<'E,'T>): Map<string,Node<'E,'T>> =
     match node.Expr with
@@ -591,7 +591,7 @@ let rec substExprByRef (node: Node<'E,'T>) (expr: Expr<'E,'T>) (sub: ref<Node<'E
 
         | ArraySlice(target, startIdx, endIdx) ->
             {node with Expr = ArraySlice(recurse target, recurse startIdx, recurse endIdx)}
-        
+
         | UnionCons(label, e) ->
             {node with Expr = UnionCons(label, recurse e)}
 
