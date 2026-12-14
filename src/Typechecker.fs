@@ -693,17 +693,20 @@ let rec internal typer (env: TypingEnv) (node: UntypedAST): TypingResult =
                               + $"found %O{targ.Type}")])
         | Error(es) -> Error(es)
 
-    | Let(name, init, scope) ->
+    | Let(name, None, init, scope) ->
         letTyper node.Pos env name init scope false
 
-    | LetT(name, tpe, init, scope) ->
-        letTypeAnnotTyper node.Pos env name tpe init scope
+    | Let(name, Some tpe, init, scope) ->
+        letTypeAnnotTyper node.Pos env name tpe init scope false
+
+    | LetMut(name, None, init, scope) ->
+        letTyper node.Pos env name init scope true
+
+    | LetMut(name, Some tpe, init, scope) ->
+        letTypeAnnotTyper node.Pos env name tpe init scope true
 
     | LetRec(name, tpe, init, scope) ->
         letRecTyper node.Pos env name tpe init scope
-
-    | LetMut(name, init, scope) ->
-        letTyper node.Pos env name init scope true
 
     | Assign(target, expr) ->
         match ((typer env target), (typer env expr)) with
@@ -969,7 +972,7 @@ let rec internal typer (env: TypingEnv) (node: UntypedAST): TypingResult =
                             /// case continuation
                             let env2 = {env with Vars = env.Vars.Add(v, unionTypes[i])}
                             typer env2 cont
-                        | None -> Error([(cont.Pos, $"invalid match case: %s{label}")])
+                        | None -> Error([(cont.Pos, $"invalid match case: %s{label} for type %O{texpr.Type}")])
                     /// Typed continuations (possibly with errors)
                     let rawTypedConts = List.map caseTyper matchCases
 
@@ -1158,8 +1161,8 @@ and internal letTyper pos (env: TypingEnv) (name: string) (init: UntypedAST)
         match (typer env2 scope) with // Recursively type the scope
         | Ok(tscope) ->
             /// Typed "let" expression to be returned
-            let tLetExpr = if isMutable then LetMut(name, tinit, tscope)
-                                        else Let(name, tinit, tscope)
+            let tLetExpr = if isMutable then LetMut(name, None, tinit, tscope)
+                                        else Let(name, None, tinit, tscope)
             Ok { Pos = pos; Env = env; Type = tscope.Type;
                  Expr = tLetExpr }
         | Error(es) -> Error(es)
@@ -1172,7 +1175,7 @@ and internal letTyper pos (env: TypingEnv) (name: string) (init: UntypedAST)
 /// binder.
 and internal letTypeAnnotTyper pos (env: TypingEnv) (name: string)
                                (tannot: PretypeNode) (init: UntypedAST)
-                               (scope: UntypedAST): TypingResult =
+                               (scope: UntypedAST) (isMutable: bool): TypingResult =
     match (resolvePretype env tannot) with
     | Ok(letVariableType) ->
         match (typer env init) with
@@ -1186,17 +1189,19 @@ and internal letTypeAnnotTyper pos (env: TypingEnv) (name: string)
                     /// from the resolved type annotation) to the typing
                     /// environment
                     let envVars2 = env.Vars.Add(name, letVariableType)
-                    /// Mutable variables in the 'let...' scope: since we are
-                    /// declaring an immutable variable, we remove it from the
-                    /// known mutables variables (if present).
-                    let envMutVars2 = env.Mutables.Remove(name)
+                    /// Mutable variables in the 'let...' scope: if we are declaring a mutable
+                    /// variable, we add it to the known mutables variables. Otherwise for an
+                    /// immutable variable, we remove it from the known mutables variables (if present).
+                    let envMutVars2 = if isMutable then env.Mutables.Add(name)
+                                                   else env.Mutables.Remove(name)
                     /// Environment for type-checking the 'let...' scope
                     let env2 = { env with Vars = envVars2
                                           Mutables = envMutVars2 }
                     match (typer env2 scope) with // Recursively type the scope
                     | Ok(tscope) ->
                         /// Typed "let" expression to be returned
-                        let tLetExpr = LetT(name, tannot, tinit, tscope)
+                        let tLetExpr = if isMutable then LetMut(name, Some tannot, tinit, tscope)
+                                        else Let(name, Some tannot, tinit, tscope)
                         Ok { Pos = pos; Env = env; Type = tscope.Type;
                              Expr = tLetExpr }
                     | Error(es) -> Error(es)

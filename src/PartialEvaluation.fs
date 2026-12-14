@@ -102,7 +102,7 @@ let rec internal classifyLoopEffects (env: Interpreter.RuntimeEnv<'E, 'T>)
     | Assign({ Expr = Var name }, rhs) when Map.containsKey name env.Mutables
                                             && isPureLoop rhs ->
         TrackedLocalWrites (Set.singleton name)
-    | LetMut(name, init, scope) ->
+    | LetMut(name, _, init, scope) ->
         // Scope-aware effects for loop bodies containing a local mutable binding.
         let initEffects = classifyLoopEffects env init
         let scopeEnv = { env with Mutables = env.Mutables.Add(name, init) }
@@ -154,10 +154,9 @@ let rec internal containsPointer (node: Node<'E, 'T>) =
                                     containsPointer ifTrue || containsPointer ifFalse
     | Seq nodes -> List.exists containsPointer nodes
     | Type (_, _, scope) -> containsPointer scope
-    | Let(_, init, scope) -> containsPointer init || containsPointer scope
-    | LetT(_, _, init, scope) -> containsPointer init || containsPointer scope
+    | Let(_, _, init, scope) -> containsPointer init || containsPointer scope
+    | LetMut(_, _, init, scope) -> containsPointer init || containsPointer scope
     | LetRec(_, _, init, scope) -> containsPointer init || containsPointer scope
-    | LetMut(_, init, scope) -> containsPointer init || containsPointer scope
     | Assign(target, value) -> containsPointer target || containsPointer value
     | While(cond, body) -> containsPointer cond || containsPointer body
     | DoWhile(body, cond) -> containsPointer body || containsPointer cond
@@ -182,7 +181,7 @@ let rec internal containsPointer (node: Node<'E, 'T>) =
 /// Avoid exposing heap-promotion intermediates to partial evaluation.
 let rec internal containsCapturedMutable (node: Node<'E, 'T>) =
     match node.Expr with
-    | LetMut(name, init, scope) ->
+    | LetMut(name, _, init, scope) ->
         let captured = ASTUtil.capturedVars scope |> Set.contains name
         captured || containsCapturedMutable init || containsCapturedMutable scope
     | Add (lhs, rhs)
@@ -210,8 +209,7 @@ let rec internal containsCapturedMutable (node: Node<'E, 'T>) =
                                         containsCapturedMutable ifFalse
     | Seq nodes -> List.exists containsCapturedMutable nodes
     | Type (_, _, scope) -> containsCapturedMutable scope
-    | Let(_, init, scope)
-    | LetT(_, _, init, scope)
+    | Let(_, _, init, scope)
     | LetRec(_, _, init, scope) ->
         containsCapturedMutable init || containsCapturedMutable scope
     | Assign(target, value) ->
@@ -269,10 +267,9 @@ let rec internal containsLoop (node: Node<'E, 'T>) =
                                     containsLoop ifTrue || containsLoop ifFalse
     | Seq nodes -> List.exists containsLoop nodes
     | Type (_, _, scope) -> containsLoop scope
-    | Let(_, init, scope) -> containsLoop init || containsLoop scope
-    | LetT(_, _, init, scope) -> containsLoop init || containsLoop scope
+    | Let(_, _, init, scope) -> containsLoop init || containsLoop scope
+    | LetMut(_, _, init, scope) -> containsLoop init || containsLoop scope
     | LetRec(_, _, init, scope) -> containsLoop init || containsLoop scope
-    | LetMut(_, init, scope) -> containsLoop init || containsLoop scope
     | Assign(target, value) -> containsLoop target || containsLoop value
     | Lambda (_, body) -> containsLoop body
     | Application (func, args) -> containsLoop func || List.exists containsLoop args
@@ -311,9 +308,9 @@ let internal mayMutateState (node: Node<'E, 'T>): bool =
         | Eq (l, r) | Less (l, r) | LessEq (l, r) | Greater (l, r) | GreaterEq (l, r)
         | While (l, r) | DoWhile (l, r) | ArrayCons (l, r) | ArrayElem (l, r) ->
             check localMutables l || check localMutables r
-        | LetMut (name, init, scope) ->
+        | LetMut (name, _, init, scope) ->
             check localMutables init || check (Set.add name localMutables) scope
-        | Let (name, init, scope) | LetT (name, _, init, scope) | LetRec (name, _, init, scope) ->
+        | Let (name, _, init, scope) | LetRec (name, _, init, scope) ->
             check localMutables init || check (Set.remove name localMutables) scope
         | If (c, t, e) | ArraySlice (c, t, e) ->
             check localMutables c || check localMutables t || check localMutables e
@@ -370,9 +367,9 @@ let rec isAdmissiblePointerCandidate (allowPointers: bool) (node: Node<'E, 'T>) 
         isAdmissiblePointerCandidate allowPointers x
     | Print arg | PrintLn arg -> isAdmissiblePointerCandidate allowPointers arg
     | Type (_, _, body) -> isAdmissiblePointerCandidate allowPointers body
-    | LetT (_, _, init, scope) | LetMut (_, init, scope) | LetRec (_, _, init, scope)
-    | Let (_, init, scope) -> isAdmissiblePointerCandidate allowPointers init &&
-                              isAdmissiblePointerCandidate allowPointers scope
+    | LetRec (_, _, init, scope) | LetMut (_, _, init, scope)
+    | Let (_, _, init, scope) -> isAdmissiblePointerCandidate allowPointers init &&
+                                 isAdmissiblePointerCandidate allowPointers scope
     | If (cond, ifTrue, ifFalse) -> isAdmissiblePointerCandidate allowPointers cond &&
                                     isAdmissiblePointerCandidate allowPointers ifTrue &&
                                     isAdmissiblePointerCandidate allowPointers ifFalse
@@ -557,25 +554,14 @@ and internal partialEvalChildren (mode: ExplorationMode)
             reduceUnaryNode mode state (fun n -> Ascription(tpe, n)) arg
         | Assertion(arg) ->
             reduceUnaryNode mode state Assertion arg
-        | Let(name, init, scope) -> // Assumes a stuck reduction of the initializer
+        | Let(name, tpe, init, scope) -> // Assumes a stuck reduction of the initializer
             let initState = { state with Current = init; Changed = false }
             let init' = acceptReduction mode initState (partialEval mode initState)
 
             let scopeState = { init' with Current = scope; Changed = false }
             let scope' = acceptReduction mode scopeState (partialEval mode scopeState)
 
-            let rebuilt = { node with Expr = Let(name, init'.Current, scope'.Current) }
-            let rebuiltState = { scope' with Current = rebuilt
-                                             Changed = init'.Changed || scope'.Changed }
-            retryParentReduction mode (init'.Changed || scope'.Changed) rebuiltState
-        | LetT(name, tpe, init, scope) -> // Assumes a stuck reduction of the initializer
-            let initState = { state with Current = init; Changed = false }
-            let init' = acceptReduction mode initState (partialEval mode initState)
-
-            let scopeState = { init' with Current = scope; Changed = false }
-            let scope' = acceptReduction mode scopeState (partialEval mode scopeState)
-
-            let rebuilt = { node with Expr = LetT(name, tpe, init'.Current, scope'.Current) }
+            let rebuilt = { node with Expr = Let(name, tpe, init'.Current, scope'.Current) }
             let rebuiltState = { scope' with Current = rebuilt
                                              Changed = init'.Changed || scope'.Changed }
             retryParentReduction mode (init'.Changed || scope'.Changed) rebuiltState
@@ -590,7 +576,7 @@ and internal partialEvalChildren (mode: ExplorationMode)
             let rebuiltState = { scope' with Current = rebuilt
                                              Changed = init'.Changed || scope'.Changed }
             retryParentReduction mode (init'.Changed || scope'.Changed) rebuiltState
-        | LetMut(name, init, scope) -> // Assumes a stuck reduction of the initializer
+        | LetMut(name, tpe, init, scope) -> // Assumes a stuck reduction of the initializer
             let initState = { state with Current = init; Changed = false }
             let init' = acceptReduction mode initState (partialEval mode initState)
 
@@ -613,7 +599,7 @@ and internal partialEvalChildren (mode: ExplorationMode)
                     // Remove dead mutable binding from the rebuilt node and continue with the body.
                     { node with Expr = scope'.Current.Expr }
                 else
-                    { node with Expr = LetMut(name, finalBindValue, scope'.Current) }
+                    { node with Expr = LetMut(name, tpe, finalBindValue, scope'.Current) }
             // Restore the original mutable binding from the scope surrounding the mutable declaration.
             // If outer value bound value exists, restore it; otherwise remove the binding from the mutables map.
             let restoredBinding =

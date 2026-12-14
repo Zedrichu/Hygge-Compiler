@@ -457,18 +457,10 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
                 Some(env', {node with Expr = Assertion(arg')})
             | None -> None
 
-    | Let(name, init, scope) ->
+    | Let(name, tpe, init, scope) ->
         match (reduce env init) with
         | Some(env', init') ->
-            Some(env', {node with Expr = Let(name, init', scope)})
-        | None when (isValue init) ->
-            Some(env, {node with Expr = (ASTUtil.subst scope name init).Expr})
-        | None -> None
-
-    | LetT(name, tpe, init, scope) ->
-        match (reduce env init) with
-        | Some(env', init') ->
-            Some(env', {node with Expr = LetT(name, tpe, init', scope)})
+            Some(env', {node with Expr = Let(name, tpe, init', scope)})
         | None when (isValue init) ->
             Some(env, {node with Expr = (ASTUtil.subst scope name init).Expr})
         | None -> None
@@ -483,20 +475,20 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
             Some(env, {node with Expr = (ASTUtil.subst scope name init').Expr})
         | None -> None
 
-    | LetMut(_, _, scope) when (isValue scope) -> // <> R-LetM-Res
+    | LetMut(_, _, _, scope) when (isValue scope) -> // <> R-LetM-Res
         Some(env, {node with Expr = scope.Expr})
-    | LetMut(name, init, scope)
+    | LetMut(name, tpe, init, scope)
         when Set.contains name (ASTUtil.capturedVars scope) -> // <> R-LetM-Promote
         // Convert to immutable binder with heap-allocated structure === heap promotion
         let refCell = {init with Expr = StructCons(["value", init])}
         let valueAccess = {node with Expr = FieldSelect({node with Expr = Var(name)}, "value")}
         let scope' = ASTUtil.subst scope name valueAccess
-        Some(env, {node with Expr = Let(name, refCell, scope')})
-    | LetMut(name, init, scope) ->
+        Some(env, {node with Expr = Let(name, None, refCell, scope')})
+    | LetMut(name, tpe, init, scope) ->
         // Reducing a mutable let binder that is not captured by the scope.
         match (reduce env init) with
         | Some(env', init') -> // <> R-LetM-Eval-Init-NCV
-            Some(env', {node with Expr = LetMut(name, init', scope)})
+            Some(env', {node with Expr = LetMut(name, tpe, init', scope)})
         | None when (isValue init) ->
             /// Runtime environment for reducing the 'let mutable...' scope
             let env' = {env with Mutables = env.Mutables.Add(name, init)}
@@ -516,7 +508,7 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
                                     Mutables = env''.Mutables.Add(name, v)}
                     | None -> {env'' with
                                 Mutables = env''.Mutables.Remove(name)}
-                Some(env''', {node with Expr = LetMut(name, init', scope')})
+                Some(env''', {node with Expr = LetMut(name, tpe, init', scope')})
             | None -> None
         | None -> None
 
@@ -601,7 +593,7 @@ let rec internal reduce (env: RuntimeEnv<'E,'T>)
         /// Then we evaluate 'cond'. If is true we continue with the whole loop again.
         /// Otherwise, when 'cond' is false we return the value produced by the last "body" execution
         let varName = Util.genSymbol "~doWhileResult"
-        let rewritten = Let (varName, body,
+        let rewritten = Let (varName, None, body,
                              {node with Expr = If(cond,
                                                 {node with Expr = DoWhile(body, cond)},
                                                 {body with Expr = Var(varName) })})

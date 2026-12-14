@@ -483,9 +483,9 @@ let prebindPrintTarget (printNodes: List<TypedAST>): List<TypedAST> =
 
         let printout = { elem with Expr = Print({ elem with Expr = Var(printVarName) }); Type = TUnit }
         let preBind = { elem with Expr =
-                                    Let(printVarName, elem,
+                                    Let(printVarName, None, elem,
                                         { elem with Expr =
-                                                    Let(unitVarName, printout,
+                                                    Let(unitVarName, None, printout,
                                                         { elem with Expr = Var(unitVarName); Type = TUnit })
                                         })
                       }
@@ -527,8 +527,7 @@ let rec internal doCodegen (env: ANFCodegenEnv)
                         ++ Asm(RV.FLW_S(targetFPReg, Imm12(env.Frame[vname] * -4), Reg.fp),
                                $"%s{env.TargetVar} <- %s{vname}") }
 
-    | Let(vname, init, scope)
-    | LetT(vname, _, init, scope) ->
+    | Let(vname, _, init, scope) ->
         /// Cleaned-up codegen environment reduced to the variables that are
         /// actually used in the 'let' init and scope
         let initEnv = cleanupUnusedVars env (Set.union (ASTUtil.freeVars init)
@@ -579,9 +578,9 @@ let rec internal doCodegen (env: ANFCodegenEnv)
 
 
     | LetRec(name, _, init, scope)
-    | LetMut(name, init, scope) ->
+    | LetMut(name, _, init, scope) ->
         // The code generation is the same as 'let...', so we recycle it
-        doCodegen env {node with Expr = Let(name, init, scope)}
+        doCodegen env {node with Expr = Let(name, None, init, scope)}
 
     | _ ->
         failwith ($"BUG: unsupported AST node for 'let' scope, maybe not in ANF:%s{Util.nl}"
@@ -1067,14 +1066,14 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
             argLoadRes
         | TFun _ as t ->
             doLetInitCodegen env
-                { init with Expr = Let(env.TargetVar,
+                { init with Expr = Let(env.TargetVar, None,
                         { init with Expr = StringVal(t.ToString()); Type = TString },
                         { init with Expr = Print({ init with Expr = Var(env.TargetVar) }) })
                 }
 
         | TUnion _ as t ->
             doLetInitCodegen env
-                { init with Expr = Let(env.TargetVar,
+                { init with Expr = Let(env.TargetVar, None,
                         { init with Expr = StringVal(t.ToString()); Type = TString },
                         { init with Expr = Print({ init with Expr = Var(env.TargetVar) }) })
                 }
@@ -2205,7 +2204,6 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
     | Pointer _
     | LetMut _
     | LetRec _
-    | LetT _
     | Let _ -> // let-binders are not permitted as initializers of 'let' expressions
         failwith ($"BUG: unsupported AST node for 'let' init, maybe not in ANF:%s{Util.nl}"
                 + $"%s{PrettyPrinter.prettyPrint init}")

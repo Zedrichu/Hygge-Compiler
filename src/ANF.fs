@@ -76,25 +76,25 @@ let rec substVar (node: Node<'E,'T>) (var: string) (var2: string): Node<'E,'T> =
 
     | Greater(lhs, rhs) ->
         {node with Expr = Greater((substVar lhs var var2), (substVar rhs var var2))}
-    
+
     | GreaterEq(lhs, rhs) ->
         {node with Expr = GreaterEq((substVar lhs var var2), (substVar rhs var var2))}
 
     | Sqrt(arg) ->
         {node with Expr = Sqrt(substVar arg var var2)}
 
-    | Min(lhs, rhs) -> 
+    | Min(lhs, rhs) ->
         {node with Expr = Min((substVar lhs var var2), (substVar rhs var var2))}
-    
-    | Max(lhs, rhs) -> 
+
+    | Max(lhs, rhs) ->
         {node with Expr = Max((substVar lhs var var2), (substVar rhs var var2))}
 
-    | Div(lhs, rhs) -> 
+    | Div(lhs, rhs) ->
          {node with Expr = Div((substVar lhs var var2), (substVar rhs var var2))}
 
-    | Mod(lhs, rhs) -> 
+    | Mod(lhs, rhs) ->
          {node with Expr = Mod((substVar lhs var var2), (substVar rhs var var2))}
-    
+
     | ArrayCons(length, init) ->
          {node with Expr = ArrayCons((substVar length var var2), (substVar init var var2))}
 
@@ -105,7 +105,7 @@ let rec substVar (node: Node<'E,'T>) (var: string) (var2: string): Node<'E,'T> =
          {node with Expr = ArrayElem((substVar target var var2), (substVar index var var2))}
 
     | ArraySlice(target, startIdx, endIdx) ->
-         {node with Expr = ArraySlice((substVar target var var2), 
+         {node with Expr = ArraySlice((substVar target var var2),
                                     (substVar startIdx var var2),
                                     (substVar endIdx var var2))}
 
@@ -128,20 +128,13 @@ let rec substVar (node: Node<'E,'T>) (var: string) (var2: string): Node<'E,'T> =
     | Ascription(tpe, node) ->
         {node with Expr = Ascription(tpe, (substVar node var var2))}
 
-    | Let(vname, init, scope) when vname = var ->
+    | Let(vname, tpe, init, scope) when vname = var ->
         // Do not substitute the variable in the "let" scope
-        {node with Expr = Let(vname,(substVar init var var2), scope)}
-    | Let(vname, init, scope) ->
-        {node with Expr = Let(vname, (substVar init var var2),
+        {node with Expr = Let(vname, tpe, (substVar init var var2), scope)}
+    | Let(vname, tpe, init, scope) ->
+        {node with Expr = Let(vname, tpe, (substVar init var var2),
                               (substVar scope var var2))}
 
-    | LetT(vname, tpe, init, scope) when vname = var ->
-        // Do not substitute the variable in the "let" scope
-        {node with Expr = LetT(vname, tpe, (substVar init var var2), scope)}
-    | LetT(vname, tpe, init, scope) ->
-        {node with Expr = LetT(vname, tpe, (substVar init var var2),
-                               (substVar scope var var2))}
-        
     | LetRec(vname, _, _, _) when vname = var ->
         // The variable is shadowed, do not substitute it in the "let rec" scope
         // and similarly in "let rec" initialisation as it might be recursively defined
@@ -151,16 +144,16 @@ let rec substVar (node: Node<'E,'T>) (var: string) (var2: string): Node<'E,'T> =
         {node with Expr = LetRec(vname, tpe, (substVar init var var2),
                                  (substVar scope var var2))}
 
-    | LetMut(vname, init, scope) when vname = var ->
+    | LetMut(vname, tpe, init, scope) when vname = var ->
         // Do not substitute the variable in the "let mutable" scope
-        {node with Expr = LetMut(vname, (substVar init var var2), scope)}
-    | LetMut(vname, init, scope) ->
-        {node with Expr = LetMut(vname, (substVar init var var2),
+        {node with Expr = LetMut(vname, tpe, (substVar init var var2), scope)}
+    | LetMut(vname, tpe, init, scope) ->
+        {node with Expr = LetMut(vname, tpe, (substVar init var var2),
                                  (substVar scope var var2))}
 
     | Assign(target, expr) ->
         {node with Expr = Assign((substVar target var var2), (substVar expr var var2))}
-    
+
     | While(cond, body) ->
         let substCond = substVar cond var var2
         let substBody = substVar body var var2
@@ -195,7 +188,7 @@ let rec substVar (node: Node<'E,'T>) (var: string) (var2: string): Node<'E,'T> =
 
     | FieldSelect(target, field) ->
         {node with Expr = FieldSelect((substVar target var var2), field)}
-        
+
     | Copy arg -> {node with Expr = Copy (substVar arg var var2)}
 
     | UnionCons(label, expr) ->
@@ -222,9 +215,9 @@ let rec internal toANF (node: Node<'E,'T>, defs: ANFDefs<'E,'T>): Node<'E,'T> =
         let binder = if anfDef.IsRecursive && anfDef.Pretype.IsSome then
                         LetRec(anfDef.Var, anfDef.Pretype.Value, anfDef.Init, node)
                      else if anfDef.IsMutable then
-                        LetMut(anfDef.Var, anfDef.Init, node)
+                        LetMut(anfDef.Var, None, anfDef.Init, node)
                      else
-                        Let(anfDef.Var, anfDef.Init, node)
+                        Let(anfDef.Var, None, anfDef.Init, node)
         toANF ({node with Expr = binder}, rest)
 
 
@@ -347,9 +340,8 @@ let rec internal toANFDefs (node: Node<'E,'T>): Node<'E,'T> * ANFDefs<'E,'T> =
 
         ({node with Expr = Var(anfDef.Var)}, anfDef :: condDefs)
 
-    | Let(name, init, scope)
-    | LetT(name, _, init, scope)
-    | LetMut(name, init, scope) as expr ->
+    | Let(name, _, init, scope)
+    | LetMut(name, _, init, scope) as expr ->
         // ANF requires variable names to be unique, so we rewrite the scope
         /// Variable name bound by this 'let' expression, made unique
         let uniqName = Util.genSymbol name
@@ -372,15 +364,14 @@ let rec internal toANFDefs (node: Node<'E,'T>): Node<'E,'T> * ANFDefs<'E,'T> =
         let scopeANF, scopeDefs  = toANFDefs scope
         /// Mark if the let-binder is mutable
         let isMutable = match expr with
-                        | Let _
-                        | LetT _-> false
-                        | LetMut _ -> true                      
+                        | Let _ -> false
+                        | LetMut _ -> true
                         | e -> failwith $"BUG: unexpected expression: %O{e}"
         /// Definition binding the "let" variable to the init expression in ANF
         let letDef = ANFDef(name, false, isMutable, initANF, None)
 
         ({node with Expr = scopeANF.Expr}, scopeDefs @ letDef :: initDefs)
-    
+
     | LetRec(name, tpe, init, scope) ->
         // ANF requires variable names to be unique, so we rewrite the scope
         /// Variable name bound by this recursive 'let' expression, made unique
@@ -396,7 +387,7 @@ let rec internal toANFDefs (node: Node<'E,'T>): Node<'E,'T> * ANFDefs<'E,'T> =
         let scopeANF, scopeDefs  = toANFDefs scope
         /// Recursive `let` binding with ANF components
         let letDef = ANFDef(name, true, false, initANF, Some tpe)
-        
+
         ({node with Expr = scopeANF.Expr}, scopeDefs @ letDef :: initDefs)
 
     | Assign(target, asgnExpr) ->
@@ -438,8 +429,8 @@ let rec internal toANFDefs (node: Node<'E,'T>): Node<'E,'T> * ANFDefs<'E,'T> =
         let anfDef = ANFDef(false, {node with Expr = While(condANF, bodyANF)})
 
         ({node with Expr = Var(anfDef.Var)}, [anfDef])
-    
-    | DoWhile(body, cond) -> 
+
+    | DoWhile(body, cond) ->
         /// Body of the 'do while' loop in ANF
         let bodyANF = toANF (toANFDefs body)
         /// Condition expression in ANF and related definitions
@@ -557,15 +548,15 @@ let rec internal toANFDefs (node: Node<'E,'T>): Node<'E,'T> * ANFDefs<'E,'T> =
         let anfDef = ANFDef(false, {node with Expr = ArraySlice(targetANF, startIdxANF, endIdxANF)})
 
         ({node with Expr = Var(anfDef.Var)}, anfDef :: (startIdxDefs @ endIdxDefs @ targetDefs))
-    
-    | Copy arg -> 
+
+    | Copy arg ->
         /// Argument in ANF and related definitions
         let argANF, argDefs = toANFDefs arg
         /// Definition binding this expression in ANF to its variable
         let anfDef = ANFDef(false, {node with Expr = Copy(argANF)})
 
         ({node with Expr = Var(anfDef.Var)}, anfDef :: argDefs)
-    
+
     | Match(matchExpr, cases) ->
         /// Matched expression in ANF and related definitions
         let matchExprANF, matchExprDefs = toANFDefs matchExpr
@@ -606,11 +597,11 @@ let rec internal doCopyProp
     : ANFDefs<'E, 'T> * Map<string, string> =
     match defs with
     | [] -> ([], substs)
-    | d :: ds -> 
+    | d :: ds ->
         // Apply accumulated substitutions to the init part of the current definition 'd'
         let currentInit =
             Map.fold (fun node vOld vNew -> substVar node vOld vNew) d.Init substs
-        
+
         // Create the current definition with potentially substituted init
         let currentDef = ANFDef(d.Var, false, d.IsMutable, currentInit, None)
 
@@ -623,7 +614,7 @@ let rec internal doCopyProp
                 | Some isMutableFlag -> not isMutableFlag
                 | None ->
                     printf $"Warning: ANF.doCopyProp: Mutability of copied variable '{copiedV}' not found in map. Assuming immutable for safety of propagation."
-                    true 
+                    true
 
             // Helper to check if variable is redefined (shadowed by let/let mutable) in remaining definitions
             let isShadowedLater (varsToSearch: string list) (remainingDefsLst: ANFDefs<'E, 'T>) =
@@ -641,18 +632,18 @@ let rec internal doCopyProp
                   not (isReassignedLater copiedV ds) &&
                   not (isShadowedLater [copiedV] ds)
                 )
-            
+
             let canPropagate = currentDefVarIsSafeToEliminate && copiedVIsSafeSource
 
             if canPropagate then
-                let rec findUltimateSrc v sMap = 
+                let rec findUltimateSrc v sMap =
                     match Map.tryFind v sMap with
                     | Some ultimateSrc -> findUltimateSrc ultimateSrc sMap
                     | None -> v
-                
+
                 let replacementForDefVar = findUltimateSrc copiedV substs
                 let newSubsts = Map.add currentDef.Var replacementForDefVar substs
-                
+
                 // Current definition 'currentDef' is removed/skipped. Process rest 'ds' with 'newSubsts'.
                 doCopyProp ds newSubsts varMutabilityMap
             else
@@ -684,18 +675,18 @@ let optTransform (ast: Node<'E, 'T>) : Node<'E, 'T> =
     let finalNode =
         match node.Expr with
         | Var vname ->
-            let rec resolve v sMap = 
+            let rec resolve v sMap =
                 match Map.tryFind v sMap with
-                | Some r -> resolve r sMap 
+                | Some r -> resolve r sMap
                 | None -> v
             let resolvedVname = resolve vname finalSubsts
             { node with Expr = Var resolvedVname }
-        | _ -> node 
+        | _ -> node
 
     let optDefsForToANF = List.rev optDefsOldestFirst // toANF expects most recent definitions first
 
     toANF (finalNode, optDefsForToANF)
-    
+
 /// Helper function to verify the generated ANF from AST is valid:
 /// This function does NOT cover all possible ANF translations but verifies at the least all added functionality.
 let verifyANF (node: Node<'E,'T>) =
@@ -704,69 +695,68 @@ let verifyANF (node: Node<'E,'T>) =
 
     let rec visit (node: Node<'E,'T>) =
         match node.Expr with
-        | Let(var, init, body)
-        | LetT(var, _, init, body)
-        | LetRec(var, _, init, body)
-        | LetMut(var, init, body) ->
+        | Let(var, _, init, body)
+        | LetMut(var, _, init, body)
+        | LetRec(var, _, init, body) ->
             // ANF property check
-            let check = 
+            let check =
                 match init.Expr with
                 | Var _ | IntVal _ | BoolVal _ | FloatVal _ | StringVal _ | UnitVal | Pointer _ -> true
                 | ReadInt | ReadFloat -> true
                 | Add(a, b)
                 | Sub(a, b)
-                | Mult(a, b) 
-                | And(a, b) 
+                | Mult(a, b)
+                | And(a, b)
                 | Or(a, b)
                 | Eq(a, b)
-                | Less(a, b) 
-                | LessEq(a, b) 
-                | Greater(a, b) 
+                | Less(a, b)
+                | LessEq(a, b)
+                | Greater(a, b)
                 | GreaterEq(a, b)
-                | Min(a, b) 
-                | Max(a, b) 
-                | Div(a, b) 
+                | Min(a, b)
+                | Max(a, b)
+                | Div(a, b)
                 | Mod(a, b)  ->
                     match a.Expr, b.Expr with
                     | Var _, Var _ -> true
                     | _ -> false
-                | Not(a) 
-                | Sqrt(a) 
-                | Print(a) 
+                | Not(a)
+                | Sqrt(a)
+                | Print(a)
                 | PrintLn(a)
-                | Assertion(a) 
+                | Assertion(a)
                 | Ascription(_, a)
                 | ArrayLength(a) ->
-                    match a.Expr with 
-                    | Var _ -> true 
+                    match a.Expr with
+                    | Var _ -> true
                     | _ -> false
                 | ArrayCons(length, init) ->
                     match length.Expr, init.Expr with
-                    | Var _, Var _ -> true 
+                    | Var _, Var _ -> true
                     | _ -> false
                 | ArrayElem(a, idx) ->
-                    match a.Expr, idx.Expr with 
-                    | Var _, Var _ -> true 
+                    match a.Expr, idx.Expr with
+                    | Var _, Var _ -> true
                     | _ -> false
                 | ArraySlice(a, s, e) ->
                     match a.Expr, s.Expr, e.Expr with
                     | Var _, Var _, Var _ -> true
                     | _ -> false
                 | FieldSelect(a, _) ->
-                    match a.Expr with 
-                    | Var _ -> true 
+                    match a.Expr with
+                    | Var _ -> true
                     | _ -> false
                 | Application(f, args) ->
                     match f.Expr with
-                    | Var _ -> List.forall (fun (arg: Node<'E,'T>) -> 
-                        match arg.Expr with 
-                        Var _ -> true 
+                    | Var _ -> List.forall (fun (arg: Node<'E,'T>) ->
+                        match arg.Expr with
+                        Var _ -> true
                         | _ -> false) args
                     | _ -> false
                 | Copy(a)
                 | UnionCons(_, a) ->
-                    match a.Expr with 
-                    Var _ -> true 
+                    match a.Expr with
+                    Var _ -> true
                     | _ -> false
 
                 | Type(_, _, scope) ->
@@ -777,20 +767,20 @@ let verifyANF (node: Node<'E,'T>) =
                     // Check that the body of the lambda is in ANF
                     visit body
                     true
-                    
+
                 | If(condition, ifTrue, ifFalse) ->
                     match condition.Expr with
-                    | Var _ -> 
+                    | Var _ ->
                         // We also need to check the other branches for ANF expressions
                         visit ifTrue
                         visit ifFalse
                         true
                     | _ -> false
-                
+
                 // For the While loops we recursively visit the body and condition to ensure all expressions within it follow ANF rules.
                 | While(condition, body) ->
                     // Check that condition is in ANF
-                    visit condition  
+                    visit condition
                     // Check that body is in ANF
                     visit body
                     true // Not sure if this is correct but we are concerned about checking the cond/body so we jump into those instead
@@ -806,7 +796,7 @@ let verifyANF (node: Node<'E,'T>) =
                         match init.Expr with
                         | Var _ -> true // All field initializations must be variables
                         | _ -> false
-                    ) fields           
+                    ) fields
 
                 | Assign(target, expr) ->
                     match target.Expr, expr.Expr with
@@ -826,42 +816,42 @@ let verifyANF (node: Node<'E,'T>) =
                 | Match(expr, cases) ->
                     // First check that matched expression is a variable
                     match expr.Expr with
-                    | Var _ -> 
+                    | Var _ ->
                         // Then check that all branch continuations are in ANF ignore the strings.
                         let _, _, continuations = List.unzip3 cases
                         List.iter visit continuations
                         true
                     | _ -> false
-                    
-                | Seq nodes -> 
+
+                | Seq nodes ->
                     // Check that all nodes in the sequence are in ANF
                     List.map visit nodes |> ignore
                     true
-                
+
                 | _ -> false // Other expressions are not allowed in ANF initialisations
-            
+
             if not check then
                 isValid <- false
                 // If we get false we append our failures list to read out later.
                 violations <- $"Variable {var} bound to complex expression" :: violations
-            
+
             visit body
-            
-        | _ -> 
+
+        | _ ->
             match node.Expr with
             | Var _ -> () // If the final result is a variable
-            | _ -> 
+            | _ ->
                 isValid <- false
                 violations <- $"Final expression is not a variable" :: violations
-    
+
     visit node
-    
+
     if isValid then
         printfn "ANF verification complete: Valid ANF"
     else
         printfn $"ANF verification failed with {violations.Length} violations:"
         List.iter (printfn "- %s") violations
-    
+
 
 /// Transform the given AST node into Administrative Normal Form.
 let transform (ast: Node<'E,'T>): Node<'E,'T> =

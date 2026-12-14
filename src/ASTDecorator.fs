@@ -44,10 +44,9 @@ let mapChildren (f: Node<'E, 'T> -> Node<'E, 'T>) (node: Node<'E, 'T>): Node<'E,
     | DoWhile(body, cond)   -> withExpr (DoWhile(f body, f cond))
     | ArrayCons(length, init)   -> withExpr (ArrayCons(f length, f init))
     | ArrayElem(target, index)  -> withExpr (ArrayElem(f target, f index))
-    | Let(name, init, scope)            -> withExpr (Let(name, f init, f scope))
-    | LetT(name, tpe, init, scope)      -> withExpr (LetT(name, tpe, f init, f scope))
+    | Let(name, tpe, init, scope)       -> withExpr (Let(name, tpe, f init, f scope))
+    | LetMut(name, tpe, init, scope)    -> withExpr (LetMut(name, tpe, f init, f scope))
     | LetRec(name, tpe, init, scope)    -> withExpr (LetRec(name, tpe, f init, f scope))
-    | LetMut(name, init, scope)         -> withExpr (LetMut(name, f init, f scope))
 
     // Ternary nodes (three child AST nodes)
     | If(condition, ifTrue, ifFalse)       -> withExpr (If(f condition, f ifTrue, f ifFalse))
@@ -74,9 +73,8 @@ let decorateAssertion (node: Node<'E,'T>): Node<'E, 'T> =
       match node.Expr with
       | Seq(nodes) ->
         getKeyNodeFolder nodes[nodes.Length - 1]
-      | Let(_, _, scope)
-      | LetT(_, _, _, scope)
-      | LetMut(_, _, scope)
+      | Let(_, _, _, scope)
+      | LetMut(_, _, _, scope)
       | LetRec(_, _, _, scope) ->
         getKeyNodeFolder scope
       | _ -> ref node
@@ -236,8 +234,8 @@ let rec internal decorateArrayBounds (genSymbol: string -> string) (node: Node<'
         let newAssignment = mk node (Assign ({lhs with Expr = ArrayElem(arrVar, idxVar)}, decoratedRhs))
         let checkAssign = mk node (Seq[ mkIndexBoundsCheck arrVar idxVar node
                                         newAssignment ])
-        mk node (Let(arrSym, decoratedTarget,
-                     mk node (Let(idxSym, decoratedIndex, checkAssign))))
+        mk node (Let(arrSym, None, decoratedTarget,
+                     mk node (Let(idxSym, None, decoratedIndex, checkAssign))))
     | ArrayCons(length, init) ->
         let decoratedLength = decorateArrayBounds genSymbol length
         let decoratedInit = decorateArrayBounds genSymbol init
@@ -246,7 +244,7 @@ let rec internal decorateArrayBounds (genSymbol: string -> string) (node: Node<'
         let newArrayCons = mk node (ArrayCons(lenVar, decoratedInit))
         let checkLength = mk node (Seq[ mkLengthCheck lenVar node
                                         newArrayCons ])
-        mk node (Let(lenSym, decoratedLength, checkLength))
+        mk node (Let(lenSym, None, decoratedLength, checkLength))
     | ArrayElem(target, index) ->
         let decoratedTarget = decorateArrayBounds genSymbol target
         let decoratedIndex = decorateArrayBounds genSymbol index
@@ -257,8 +255,8 @@ let rec internal decorateArrayBounds (genSymbol: string -> string) (node: Node<'
         let newArrayElem = mk node (ArrayElem(arrVar, idxVar))
         let checkElem = mk node (Seq[ mkIndexBoundsCheck arrVar idxVar node
                                       newArrayElem ])
-        mk node (Let(arrSym, decoratedTarget,
-                     mk node (Let(idxSym, decoratedIndex, checkElem))))
+        mk node (Let(arrSym, None, decoratedTarget,
+                     mk node (Let(idxSym, None, decoratedIndex, checkElem))))
     | ArraySlice(target, startIdx, endIdx) ->
         let decoratedTarget = decorateArrayBounds genSymbol target
         let decoratedStartIdx = decorateArrayBounds genSymbol startIdx
@@ -272,9 +270,9 @@ let rec internal decorateArrayBounds (genSymbol: string -> string) (node: Node<'
         let newArraySlice = mk node (ArraySlice(arrVar, startVar, endVar))
         let checkSlice = mk node (Seq[ mkSliceBoundsCheck arrVar startVar endVar node;
                                         newArraySlice ])
-        mk node (Let(arrSym, decoratedTarget,
-                     mk node (Let(startSym, decoratedStartIdx,
-                                  mk node (Let(endSym, decoratedEndIdx, checkSlice))))))
+        mk node (Let(arrSym, None, decoratedTarget,
+                     mk node (Let(startSym, None, decoratedStartIdx,
+                                  mk node (Let(endSym, None, decoratedEndIdx, checkSlice))))))
     | _ ->
         mapChildren (decorateArrayBounds genSymbol) node
 
