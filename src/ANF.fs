@@ -215,9 +215,9 @@ let rec internal toANF (node: Node<'E,'T>, defs: ANFDefs<'E,'T>): Node<'E,'T> =
         let binder = if anfDef.IsRecursive && anfDef.Pretype.IsSome then
                         LetRec(anfDef.Var, anfDef.Pretype.Value, anfDef.Init, node)
                      else if anfDef.IsMutable then
-                        LetMut(anfDef.Var, None, anfDef.Init, node)
+                        LetMut(anfDef.Var, anfDef.Pretype, anfDef.Init, node)
                      else
-                        Let(anfDef.Var, None, anfDef.Init, node)
+                        Let(anfDef.Var, anfDef.Pretype, anfDef.Init, node)
         toANF ({node with Expr = binder}, rest)
 
 
@@ -340,8 +340,8 @@ let rec internal toANFDefs (node: Node<'E,'T>): Node<'E,'T> * ANFDefs<'E,'T> =
 
         ({node with Expr = Var(anfDef.Var)}, anfDef :: condDefs)
 
-    | Let(name, _, init, scope)
-    | LetMut(name, _, init, scope) as expr ->
+    | Let(name, tpe, init, scope)
+    | LetMut(name, tpe, init, scope) as expr ->
         // ANF requires variable names to be unique, so we rewrite the scope
         /// Variable name bound by this 'let' expression, made unique
         let uniqName = Util.genSymbol name
@@ -368,7 +368,7 @@ let rec internal toANFDefs (node: Node<'E,'T>): Node<'E,'T> * ANFDefs<'E,'T> =
                         | LetMut _ -> true
                         | e -> failwith $"BUG: unexpected expression: %O{e}"
         /// Definition binding the "let" variable to the init expression in ANF
-        let letDef = ANFDef(name, false, isMutable, initANF, None)
+        let letDef = ANFDef(name, false, isMutable, initANF, tpe)
 
         ({node with Expr = scopeANF.Expr}, scopeDefs @ letDef :: initDefs)
 
@@ -603,7 +603,7 @@ let rec internal doCopyProp
             Map.fold (fun node vOld vNew -> substVar node vOld vNew) d.Init substs
 
         // Create the current definition with potentially substituted init
-        let currentDef = ANFDef(d.Var, false, d.IsMutable, currentInit, None)
+        let currentDef = ANFDef(d.Var, d.IsRecursive, d.IsMutable, currentInit, d.Pretype)
 
         match currentDef.Init.Expr with
         | Var(copiedV) ->
@@ -617,20 +617,20 @@ let rec internal doCopyProp
                     true
 
             // Helper to check if variable is redefined (shadowed by let/let mutable) in remaining definitions
-            let isShadowedLater (varsToSearch: string list) (remainingDefsLst: ANFDefs<'E, 'T>) =
-                List.exists (fun (defEntry: ANFDef<'E, 'T>) -> List.exists (fun (vString: string) -> defEntry.Var = vString) varsToSearch) remainingDefsLst
+            let isShadowedLater (varToSearch: string) (remainingDefsLst: ANFDefs<'E, 'T>) =
+                List.exists (fun (def: ANFDef<'E, 'T>) -> varToSearch = def.Var) remainingDefsLst
 
             // It's safe if it was declared immutable, OR if it was mutable but is not shadowed later.
             let currentDefVarIsSafeToEliminate =
                 isCurrentDefVarDeclaredImmutable ||
                 ( (not isCurrentDefVarDeclaredImmutable) &&
-                  not (isShadowedLater [currentDef.Var] ds) )
+                  not (isShadowedLater currentDef.Var ds) )
 
             let copiedVIsSafeSource =
-                (isCopiedVDeclaredImmutable && not (isShadowedLater [copiedV] ds)) ||
+                (isCopiedVDeclaredImmutable && not (isShadowedLater copiedV ds)) ||
                 ( (not isCopiedVDeclaredImmutable) (*i.e., copiedV declared mutable*) &&
                   not (isReassignedLater copiedV ds) &&
-                  not (isShadowedLater [copiedV] ds)
+                  not (isShadowedLater copiedV ds)
                 )
 
             let canPropagate = currentDefVarIsSafeToEliminate && copiedVIsSafeSource

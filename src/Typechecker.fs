@@ -693,17 +693,11 @@ let rec internal typer (env: TypingEnv) (node: UntypedAST): TypingResult =
                               + $"found %O{targ.Type}")])
         | Error(es) -> Error(es)
 
-    | Let(name, None, init, scope) ->
-        letTyper node.Pos env name init scope false
+    | Let(name, tpe, init, scope) ->
+        letTyper node.Pos env name tpe init scope false
 
-    | Let(name, Some tpe, init, scope) ->
-        letTypeAnnotTyper node.Pos env name tpe init scope false
-
-    | LetMut(name, None, init, scope) ->
-        letTyper node.Pos env name init scope true
-
-    | LetMut(name, Some tpe, init, scope) ->
-        letTypeAnnotTyper node.Pos env name tpe init scope true
+    | LetMut(name, tpe, init, scope) ->
+        letTyper node.Pos env name tpe init scope true
 
     | LetRec(name, tpe, init, scope) ->
         letRecTyper node.Pos env name tpe init scope
@@ -1112,7 +1106,7 @@ and internal numericalRelationTyper descr pos (env: TypingEnv)
 /// (used in error messages) specifies which expression is being typed, while
 /// 'pos' specifies its position.  Return a typed argument in case of success.
 /// Otherwise, return type errors.
-and internal printArgTyper descr pos (env: TypingEnv) (arg: UntypedAST): Result<TypedAST, TypeErrors> =
+and internal printArgTyper descr pos (env: TypingEnv) (arg: UntypedAST): TypingResult =
     /// Types of values that can be printed.
     let printables = [TBool; TInt; TFloat; TString]
 
@@ -1137,76 +1131,45 @@ and internal printArgTyper descr pos (env: TypingEnv) (arg: UntypedAST): Result<
                         + $"%s{Util.formatAsSet printableExpanded}, found %O{targ.Type}")])
     | Error(es) -> Error(es)
 
-/// Perform the typing of a 'let...' binding (without type annotations).  The
-/// arguments are: the 'pos'ition of the "let..." expression, the typing
-/// 'env'ironment, the 'name' of the declared variable, the 'init'ialisation AST
-/// node, and the 'scope' expression of the 'let...' binder.
-and internal letTyper pos (env: TypingEnv) (name: string) (init: UntypedAST)
+/// Helper function to type-check both immutable ('let') and mutable ('let mut')
+/// variable bindings with an optional type annotation. The arguments are: the
+/// 'pos'ition of the binder expression, the typing 'env'ironment, the 'name'
+/// of the declared variable, its optional pretype annotation ('tannot'), the
+/// 'init'ialisation AST node, and the 'scope' of the binder.
+and internal letTyper (pos: Position) (env: TypingEnv) (name: string)
+                      (tannot: PretypeNode option) (init: UntypedAST)
                       (scope: UntypedAST) (isMutable: bool): TypingResult =
-    match (typer env init) with
-    | Ok(tinit) ->
-        /// Variables and types to type-check the 'let...' scope: we add the
-        /// newly-declared variable and its type (obtained from the 'init'
-        /// sub-expression) to the typing environment
-        let envVars2 = env.Vars.Add(name, tinit.Type)
-        /// Mutable variables in the 'let...' scope: if we are declaring an
-        /// immutable variable, we remove it from the known mutables
-        /// variables (if present); otherwise, if we are declaring a mutable
-        /// variable, we add it to the known mutable variables.
-        let envMutVars2 = if isMutable then env.Mutables.Add(name)
-                                       else env.Mutables.Remove(name)
-        /// Environment for type-checking the 'let...' scope
-        let env2 = {env with Vars = envVars2
-                             Mutables = envMutVars2}
-        match (typer env2 scope) with // Recursively type the scope
-        | Ok(tscope) ->
-            /// Typed "let" expression to be returned
-            let tLetExpr = if isMutable then LetMut(name, None, tinit, tscope)
-                                        else Let(name, None, tinit, tscope)
-            Ok { Pos = pos; Env = env; Type = tscope.Type;
-                 Expr = tLetExpr }
-        | Error(es) -> Error(es)
-    | Error(es) -> Error(es)
+    // Resolve the optional type annotation (if present).
+    let resolvedAnnot = match tannot with
+                        | Some pretype -> resolvePretype env pretype |> Result.map Some
+                        | None -> Ok(None)
+    /// Type-check the initialisation and validate its type subtypes to the declared annotation
+    let initTyper (optDeclaredType: Type option): Result<TypedAST * Type, TypeErrors> =
+        typer env init |> Result.bind (fun tinit ->
+            match optDeclaredType with
+            | Some declaredType when not (isSubtypeOf env tinit.Type declaredType) ->
+                Error [(pos, $"variable '%s{name}' of type %O{declaredType} "
+                             + $"initialized with expression of incompatible type %O{tinit.Type}")]
+            | Some declaredType -> Ok(tinit, declaredType)
+            | None -> Ok(tinit, tinit.Type))
+    /// Extend the typing environment and type-check the scope expression
+    let scopeTyper (typedInit: TypedAST, varType: Type): TypingResult =
+        // Extend typing environment with the newly-declared variable name and its resolved type
+        let extVars = env.Vars.Add(name, varType)
+        // For mutable variables in the scope, add them to known mutables. Otherwise, remove it
+        // from known mutables because it is now effectively being shadowed.
+        let extMutVars = if isMutable then env.Mutables.Add(name)
+                                         else env.Mutables.Remove(name)
+        let extEnv = { env with Vars = extVars; Mutables = extMutVars }
 
-/// Perform the typing of a 'let...' binding with a type annotation.  The
-/// arguments are: the 'pos'ition of the "let..." expression, the typing
-/// 'env'ironment, the 'name' of the declared variable, its pretype annotation
-/// ('tannot'), the 'init'ialisation AST node, and the 'scope' of the 'let...'
-/// binder.
-and internal letTypeAnnotTyper pos (env: TypingEnv) (name: string)
-                               (tannot: PretypeNode) (init: UntypedAST)
-                               (scope: UntypedAST) (isMutable: bool): TypingResult =
-    match (resolvePretype env tannot) with
-    | Ok(letVariableType) ->
-        match (typer env init) with
-        | Ok(tinit) ->
-            if not (isSubtypeOf env tinit.Type letVariableType)
-                then Error [(pos, $"variable '%s{name}' of type %O{letVariableType} "
-                                  + $"initialized with expression of incompatible type %O{tinit.Type}")]
-                else
-                    /// Variables and types to type-check the 'let...' scope: we
-                    /// add the newly-declared variable and its type (obtained
-                    /// from the resolved type annotation) to the typing
-                    /// environment
-                    let envVars2 = env.Vars.Add(name, letVariableType)
-                    /// Mutable variables in the 'let...' scope: if we are declaring a mutable
-                    /// variable, we add it to the known mutables variables. Otherwise for an
-                    /// immutable variable, we remove it from the known mutables variables (if present).
-                    let envMutVars2 = if isMutable then env.Mutables.Add(name)
-                                                   else env.Mutables.Remove(name)
-                    /// Environment for type-checking the 'let...' scope
-                    let env2 = { env with Vars = envVars2
-                                          Mutables = envMutVars2 }
-                    match (typer env2 scope) with // Recursively type the scope
-                    | Ok(tscope) ->
-                        /// Typed "let" expression to be returned
-                        let tLetExpr = if isMutable then LetMut(name, Some tannot, tinit, tscope)
-                                        else Let(name, Some tannot, tinit, tscope)
-                        Ok { Pos = pos; Env = env; Type = tscope.Type;
-                             Expr = tLetExpr }
-                    | Error(es) -> Error(es)
-        | Error(es) -> Error(es)
-    | Error(es) -> Error(es)
+        // Type-check the scope recursively & reconstruct the typed full binder
+        typer extEnv scope |> Result.map(fun (tscope: TypedAST) ->
+            let tLetExpr = if isMutable then LetMut(name, tannot, typedInit, tscope)
+                                        else Let(name, tannot, typedInit, tscope)
+            { Pos = pos; Env = env; Type = tscope.Type; Expr = tLetExpr }
+            )
+    resolvedAnnot |> Result.bind initTyper |> Result.bind scopeTyper
+
 and internal letRecTyper pos (env: TypingEnv)
     (name: string) (tannot: PretypeNode)
     (init: UntypedAST) (scope: UntypedAST): TypingResult =
