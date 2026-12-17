@@ -672,8 +672,8 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
     // Special case for compiling a function with a given immutable name in the
     // input source file.  We recognise this case by checking whether the
     // 'Let...' declares 'name' as a Lambda expression with a TFun type
-    | Let(name, Some _, {Node.Expr = Lambda(args, body);
-                         Node.Type = TFun(targs, _)}, scope)
+    | Let(name, _, {Node.Expr = Lambda(args, body);
+                    Node.Type = TFun(targs, _)}, scope)
     | LetRec(name, _, {Node.Expr = Lambda(args, body);
                        Node.Type = TFun(targs, _)}, scope) ->
         /// Assembly label to mark the position of the compiled function body.
@@ -703,13 +703,18 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
     | LetMut(name, tpe, init, scope)
         when Set.contains name (ASTUtil.capturedVars scope) ->
         // Perform heap promotion for mutable binders of captured variables
-        let refCellType = TStruct(["value", init.Type, true])
+        let declaredType =
+            match tpe with
+            | Some tannot -> resolvePretype node.Env tannot |> getOkValue
+            | None -> init.Type
+
+        let refCellType = TStruct(["value", declaredType, true])
         let refCell = {init with Expr = StructCons(["value", init])
                                  Type = refCellType}
 
         let valueAccess = {node with Expr = FieldSelect({node with Expr = Var(name)
                                                                    Type = refCellType}, "value")
-                                     Type = init.Type}
+                                     Type = declaredType}
 
         // Enable the promoted variable in scope environment, substitute accesses with field selectors
         let scope' = ASTUtil.subst (addVarNode scope name refCellType) name valueAccess
@@ -729,7 +734,7 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
 
         /// Code to save top-level variables to a generated label of the data segment.
         let topLevelLabelCode (tpe: Type) =
-            match env.TopLevel, tpe with
+            match env.TopLevel, expandType init.Env tpe with
             | true, TFloat ->
                 Asm()
                     .AddText([

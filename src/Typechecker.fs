@@ -74,7 +74,7 @@ let internal collectErrors (rs: List<Result<'R, List<'E>>>): List<'E> =
 let internal getOkValue (x: Result<'R,'E>): 'R =
     match x with
     | Ok(t) -> t
-    | Error(es) -> failwith $"BUG: unexpected error: %O{es}"
+    | Error(es) -> failwith $"BUG: unexpected error in result object: %O{es}"
 
 
 /// Transform the given pretype into a full-fledged type, if possible, using the
