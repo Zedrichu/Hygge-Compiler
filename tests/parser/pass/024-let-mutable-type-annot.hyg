@@ -1,0 +1,11 @@
+let mutable i: int = 1;
+let mutable f: float = 2.5f;
+let mutable b: bool = true;
+let mutable s: string = "hello";
+let mutable u: unit = ();
+let mutable aliasVar: MyAlias = 42;
+let mutable arr: array {int} = array(3, 0);
+let mutable st: struct { a: int; immutable b: string } = struct { a = 1; b = "ok" };
+let mutable un: union { Some: int; None: unit } = Some{1};
+let mutable fnVar: (int) -> int = fun (x: int) -> x + 1;
+i

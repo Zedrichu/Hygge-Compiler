@@ -1,0 +1,17 @@
+type MyInt = int;
+type MyFloat = float;
+type Pair = struct { x: int; y: int };
+
+let mutable i: int = 1;
+i <- 2;
+let mutable mi: MyInt = i;
+mi <- 3;
+let mutable mf: MyFloat = 1.5f;
+mf <- 2.5f;
+let mutable arr: array {int} = array(2, 0);
+arr <- array(3, 1);
+let mutable p: Pair = struct { x = 1; y = 2 };
+p <- struct { x = 3; y = 4 };
+let mutable fnVar: (int) -> int = fun (x: int) -> x + 1;
+fnVar <- fun (x: int) -> x * 2;
+fnVar(p.x) + mi

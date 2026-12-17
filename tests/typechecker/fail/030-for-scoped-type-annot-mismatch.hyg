@@ -1,0 +1,1 @@
+for (let mutable i: int = 0.0f; i < 3; i <- i + 1) ()

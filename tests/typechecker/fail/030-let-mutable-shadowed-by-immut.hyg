@@ -1,0 +1,3 @@
+let mutable x: int = 1;
+let x: int = 2;
+x <- 3

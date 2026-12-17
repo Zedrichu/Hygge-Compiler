@@ -1,0 +1,44 @@
+type Opt = union { Some: int; None: unit };
+type OptCell = struct {
+    get: () -> int;
+    clear: () -> unit;
+    set: (int) -> unit
+};
+
+fun makeOptCell(initVal: int): OptCell = {
+    let mutable state: Opt = Some{initVal};
+    struct {
+        get = fun () -> match state with {
+            Some{v} -> v;
+            None{_} -> 0
+        };
+        clear = fun () -> { state <- None{()}; () };
+        set = fun (v: int) -> { state <- Some{v}; () }
+    } : OptCell
+};
+
+let cell = makeOptCell(10);
+assert(cell.get() = 10);
+cell.clear();
+assert(cell.get() = 0);
+cell.set(42);
+assert(cell.get() = 42);
+
+type Base = struct { a: int };
+type BaseCell = struct {
+    read: () -> int;
+    replace: (int) -> unit
+};
+
+fun makeBaseCell(): BaseCell = {
+    let mutable s: Base = struct { a = 1; b = "extra" };
+    struct {
+        read = fun () -> s.a;
+        replace = fun (v: int) -> { s <- struct { a = v }; () }
+    } : BaseCell
+};
+
+let bcell = makeBaseCell();
+assert(bcell.read() = 1);
+bcell.replace(99);
+assert(bcell.read() = 99)

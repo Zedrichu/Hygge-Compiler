@@ -1,0 +1,16 @@
+type IntFn = (int) -> int;
+
+// Unannotated immutable lambda (exercises unified Let closure conversion)
+let offset = 1;
+let f = fun (x: int) -> x + offset;
+assert(f(41) = 42);
+
+// Annotated immutable lambda using a function type alias
+let g: IntFn = fun (x: int) -> f(x) * 2;
+assert(g(20) = 42);
+
+// Annotated mutable lambda reassigned at runtime (must not take immutable closure path)
+let mutable h: (int) -> int = fun (x: int) -> x + 1;
+assert(h(5) = 6);
+h <- fun (x: int) -> x * 10;
+assert(h(5) = 50)

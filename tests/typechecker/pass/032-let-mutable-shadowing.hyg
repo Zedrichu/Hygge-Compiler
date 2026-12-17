@@ -1,0 +1,10 @@
+// Immutable shadowed by annotated mutable, then shadowed by annotated immutable
+let x: int = 1;
+let y: int = {
+    let mutable x: int = 10;
+    x <- 20;
+    let x: bool = true;
+    if x then 42 else 0
+};
+// Outer immutable x is still int
+x + y

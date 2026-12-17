@@ -1,0 +1,9 @@
+type Base = struct { a: int };
+type Sub = struct { a: int; b: string };
+
+let sub: Sub = struct { a = 1; b = "extra" };
+let mutable s: Base = sub;
+s <- struct { a = 2 };
+s <- struct { a = 3; b = "also ok" };
+s.a <- 4;
+s.a

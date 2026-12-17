@@ -1,0 +1,13 @@
+type Step = float;
+
+let mutable total: int = 0;
+for (let mutable i: int = 0; i < 4; i <- i + 1) {
+    total <- total + i
+};
+
+let mutable ftotal: Step = 0.0f;
+for (let mutable x: Step = 0.0f; x < 2.0f; x <- x + 0.5f) {
+    ftotal <- ftotal + x
+};
+
+total

@@ -1,0 +1,4 @@
+type Opt = union { Some: int; None: unit };
+
+let mutable x: Opt = Some{1};
+x <- Other{2}
