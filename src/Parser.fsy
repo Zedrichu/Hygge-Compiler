@@ -119,23 +119,26 @@ expr:
         mkNode(parseState, 1, Expr.Type($2, $4, $6))
     }
   | LET variable EQ simpleExpr SEMI expr  {
-        mkNode(parseState, 1, Expr.Let($2, $4, $6))
+        mkNode(parseState, 1, Expr.Let($2, None, $4, $6))
     }
   | LET variable COLON pretype EQ simpleExpr SEMI expr  {
-        mkNode(parseState, 1, Expr.LetT($2, $4, $6, $8))
+        mkNode(parseState, 1, Expr.Let($2, Some $4, $6, $8))
     }
   | LET REC variable COLON pretype EQ simpleExpr SEMI expr  {
         mkNode(parseState, 1, Expr.LetRec($3, $5, $7, $9))
     }
   | LET MUTABLE variable EQ simpleExpr SEMI expr  {
-        mkNode(parseState, 1, Expr.LetMut($3, $5, $7))
+        mkNode(parseState, 1, Expr.LetMut($3, None, $5, $7))
+    }
+  | LET MUTABLE variable COLON pretype EQ simpleExpr SEMI expr  {
+        mkNode(parseState, 1, Expr.LetMut($3, Some $5, $7, $9))
     }
   // Syntactic sugaring for function definition
   | FUN variable parenArgTypesSeq COLON pretype EQ simpleExpr SEMI expr  {
       let (_, argTypes) = List.unzip $3 // Extract argument pretypes
-      mkNode(parseState, 1, Expr.LetT($2, mkPretypeNode(parseState, 5,
-                                                        Pretype.TFun(argTypes, $5)),
-                                      mkNode(parseState, 7, Lambda($3, $7)), $9))
+      mkNode(parseState, 1, Expr.Let($2, Some (mkPretypeNode(parseState, 5,
+                                                            Pretype.TFun(argTypes, $5))),
+                                         mkNode(parseState, 7, Lambda($3, $7)), $9))
     }
   // Syntactic sugaring for recursive function definition
   | REC FUN variable parenArgTypesSeq COLON pretype EQ simpleExpr SEMI expr  {
@@ -196,11 +199,18 @@ simpleExpr:
                                                                        ]))}
   // Syntactic sugaring for scoped variable `for`-loop
   | FOR LPAR LET MUTABLE variable EQ simpleExpr
-        SEMI orExpr SEMI simpleExpr RPAR simpleExpr          { mkNode(parseState, 1, Expr.LetMut($5, $7,
+        SEMI orExpr SEMI simpleExpr RPAR simpleExpr          { mkNode(parseState, 1, Expr.LetMut($5, None, $7,
                                                                    mkNode(parseState, 1, Expr.While($9,
                                                                        mkNode(parseState, 1, Expr.Seq([$13; $11]))
                                                                    ))
                                                                )) }
+  // Syntactic sugaring for scoped & type annotated variable `for`-loop
+  | FOR LPAR LET MUTABLE variable COLON pretype EQ simpleExpr
+        SEMI orExpr SEMI simpleExpr RPAR simpleExpr          { mkNode(parseState, 1, Expr.LetMut($5, Some $7, $9,
+                                                                 mkNode(parseState, 1, Expr.While($11,
+                                                                     mkNode(parseState, 1, Expr.Seq([$15; $13]))
+                                                                 ))
+                                                             )) }
   // Syntactic sugaring defining `for-each` loops based on arrays
   | FOR LPAR variable IN simpleExpr RPAR simpleExpr          {  let iteratorVar = mkNode(parseState, 1, Expr.Var("_ite"))
                                                                 let iterationCond = mkNode(parseState, 1, Expr.Less(
@@ -220,11 +230,11 @@ simpleExpr:
                                                                                     ))
 
                                                                 mkNode(parseState, 1, Expr.LetMut(
-                                                                    "_ite",
+                                                                    "_ite", None,
                                                                     mkNode(parseState, 1, Expr.IntVal(0)),
                                                                     mkNode(parseState, 1, Expr.If(
                                                                         iterationCond,
-                                                                        mkNode(parseState, 1, Expr.LetMut($3,
+                                                                        mkNode(parseState, 1, Expr.LetMut($3, None,
                                                                             mkNode(parseState, 1, Expr.ArrayElem($5,
                                                                                 mkNode(parseState, 1, Expr.IntVal(0)))),
                                                                             mkNode(parseState, 1, Expr.While(iterationCond,

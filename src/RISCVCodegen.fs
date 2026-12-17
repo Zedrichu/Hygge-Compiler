@@ -118,18 +118,15 @@ let rec internal addVarNode (node: Node<TypingEnv, Type>) (var: string) (tpe: Ty
                                            Env.Vars = node.Env.Vars.Add (var, tpe)}
     | Assertion arg -> {node with Expr = Assertion (addVarNode arg var tpe)
                                   Env.Vars = node.Env.Vars.Add (var, tpe)}
-    | Let(name, init, scope) -> {node with Expr = Let(name, addVarNode init var tpe,
-                                                            addVarNode scope var tpe)
-                                           Env.Vars = node.Env.Vars.Add (var, tpe)}
-    | LetT(name, tpen, init, scope) -> {node with Expr = LetT(name, tpen, addVarNode init var tpe,
-                                                                          addVarNode scope var tpe)
-                                                  Env.Vars = node.Env.Vars.Add (var, tpe)}
+    | Let(name, tpen, init, scope) -> {node with Expr = Let(name, tpen, addVarNode init var tpe,
+                                                                        addVarNode scope var tpe)
+                                                 Env.Vars = node.Env.Vars.Add (var, tpe)}
+    | LetMut(name, tpen, init, scope) -> {node with Expr = LetMut(name, tpen, addVarNode init var tpe,
+                                                                              addVarNode scope var tpe)
+                                                    Env.Vars = node.Env.Vars.Add (var, tpe)}
     | LetRec(name, tpen, init, scope) -> {node with Expr = LetRec(name, tpen, addVarNode init var tpe,
                                                                               addVarNode scope var tpe)
                                                     Env.Vars = node.Env.Vars.Add (var, tpe)}
-    | LetMut(name, init, scope) -> {node with Expr = LetMut(name, addVarNode init var tpe,
-                                                                  addVarNode scope var tpe)
-                                              Env.Vars = node.Env.Vars.Add (var, tpe)}
     | Assign(target, expr) -> {node with Expr = Assign(addVarNode target var tpe,
                                                        addVarNode expr var tpe)
                                          Env.Vars = node.Env.Vars.Add (var, tpe)}
@@ -675,12 +672,10 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
     // Special case for compiling a function with a given immutable name in the
     // input source file.  We recognise this case by checking whether the
     // 'Let...' declares 'name' as a Lambda expression with a TFun type
-    | Let(name, {Node.Expr = Lambda(args, body);
-                 Node.Type = TFun(targs, _)}, scope)
+    | Let(name, _, {Node.Expr = Lambda(args, body);
+                    Node.Type = TFun(targs, _)}, scope)
     | LetRec(name, _, {Node.Expr = Lambda(args, body);
-                       Node.Type = TFun(targs, _)}, scope)
-    | LetT(name, _, {Node.Expr = Lambda(args, body);
-                     Node.Type = TFun(targs, _)}, scope) ->
+                       Node.Type = TFun(targs, _)}, scope) ->
         /// Assembly label to mark the position of the compiled function body.
         /// For readability, we make the label similar to the function name
         let funLabel = Util.genSymbol $"fun_%s{name}"
@@ -705,26 +700,30 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
     | LetRec _ ->
         failwith $"BUG: unexpected LetRec node without lambda initialisation in codegen: %s{PrettyPrinter.prettyPrint node}"
 
-    | LetMut(name, init, scope)
+    | LetMut(name, tpe, init, scope)
         when Set.contains name (ASTUtil.capturedVars scope) ->
         // Perform heap promotion for mutable binders of captured variables
-        let refCellType = TStruct(["value", init.Type, true])
+        let declaredType =
+            match tpe with
+            | Some tannot -> resolvePretype node.Env tannot |> getOkValue
+            | None -> init.Type
+
+        let refCellType = TStruct(["value", declaredType, true])
         let refCell = {init with Expr = StructCons(["value", init])
                                  Type = refCellType}
 
         let valueAccess = {node with Expr = FieldSelect({node with Expr = Var(name)
                                                                    Type = refCellType}, "value")
-                                     Type = init.Type}
+                                     Type = declaredType}
 
         // Enable the promoted variable in scope environment, substitute accesses with field selectors
         let scope' = ASTUtil.subst (addVarNode scope name refCellType) name valueAccess
 
         // Code generation for the immutable let binder after heap promotion
-        doCodegen env {node with Expr = Let(name, refCell, scope')}
+        doCodegen env {node with Expr = Let(name, None, refCell, scope')}
 
-    | Let(name, init, scope)
-    | LetT(name, _, init, scope)
-    | LetMut(name, init, scope) ->
+    | Let(name, _, init, scope)
+    | LetMut(name, _, init, scope) ->
         /// 'let...' initialisation code, which leaves its result in the
         /// 'target' register (which we overwrite at the end of the 'scope'
         /// execution)
@@ -735,7 +734,7 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
 
         /// Code to save top-level variables to a generated label of the data segment.
         let topLevelLabelCode (tpe: Type) =
-            match env.TopLevel, tpe with
+            match env.TopLevel, expandType init.Env tpe with
             | true, TFloat ->
                 Asm()
                     .AddText([
@@ -1084,9 +1083,9 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
         /// If the expression is a function then we check the return type
         /// to target the correct output register, FPReg for float, Reg for int.
         let retCode =
-            match expr.Type with
+            match expandType expr.Env expr.Type with
             | TFun (_, retType) ->
-                match retType with
+                match expandType expr.Env retType with
                 | TFloat ->
                     Asm(RV.FMV_S(FPReg.r(env.FPTarget), FPReg.fa0),
                     $"Copy function return value to target floating point register")

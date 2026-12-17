@@ -1,0 +1,4 @@
+for (let mutable i: int = 0; i < 3; i <- i + 1) ();
+for (let mutable x: float = 0.0f; x < 2.0f; x <- x + 0.5f) {
+    ()
+}

@@ -59,7 +59,7 @@ let internal testPartialEvalPreservesUnknownConditionalMutableStruct (file: stri
             Expect.isFalse (PartialEvaluation.containsPointer optimized)
                            "Optimized AST must not contain interpreter pointers"
             match optimized.Expr with
-            | AST.LetMut(_, _, { Expr = AST.Seq [_; assertion] }) ->
+            | AST.LetMut(_, _, _, { Expr = AST.Seq [_; assertion] }) ->
                 match assertion.Expr with
                 | AST.If({ Expr = AST.Eq(lhs, rhs) }, _, _)
                 | AST.Assertion({ Expr = AST.Eq(lhs, rhs) }) ->
@@ -84,7 +84,7 @@ let internal testPartialEvalPreservesUnknownMatchMutableStruct (file: string) =
             Expect.isFalse (PartialEvaluation.containsPointer optimized)
                            "Optimized AST must not contain interpreter pointers"
             match optimized.Expr with
-            | AST.LetMut(_, _, { Expr = AST.LetT(_, _, _, { Expr = AST.Seq [matchExpr; assertion] }) }) ->
+            | AST.LetMut(_, _, _, { Expr = AST.Let(_, _, _, { Expr = AST.Seq [matchExpr; assertion] }) }) ->
                 match matchExpr.Expr with
                 | AST.Match(_, [(_, _, leftCase); (_, _, rightCase)]) ->
                     let isFieldWrite (value: int) (caseBody: AST.Node<_, _>) =

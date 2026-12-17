@@ -171,23 +171,27 @@ let rec internal formatASTRec (node: AST.Node<'E,'T>): Tree =
         mkTree $"Type %s{name}" node [("def", formatPretypeNode def)
                                       ("scope", formatASTRec scope)]
     | Ascription(tpe, node) ->
-        mkTree $"Ascription" node [("Ascription", formatPretypeNode tpe)
+        mkTree $"Ascription" node [("pretype", formatPretypeNode tpe)
                                    ("node", formatASTRec node)]
     | Assertion(arg) ->
         mkTree "Assertion" node [("arg", formatASTRec arg)]
-    | Let(name, init, scope) ->
+    | Let(name, None, init, scope) ->
         mkTree $"Let %s{name}" node [("init", formatASTRec init)
                                      ("scope", formatASTRec scope)]
-    | LetT(name, tpe, init, scope) ->
-        mkTree $"LetT %s{name}" node [("Ascription", formatPretypeNode tpe)
-                                      ("init", formatASTRec init)
-                                      ("scope", formatASTRec scope)]
+    | Let(name, Some tpe, init, scope) ->
+        mkTree $"Let %s{name}" node [("type annotation", formatPretypeNode tpe)
+                                     ("init", formatASTRec init)
+                                     ("scope", formatASTRec scope)]
     | LetRec(name, tpe, init, scope) ->
-        mkTree $"LetRec %s{name}" node [("Ascription", formatPretypeNode tpe)
+        mkTree $"LetRec %s{name}" node [("type annotation", formatPretypeNode tpe)
                                         ("init", formatASTRec init)
                                         ("scope", formatASTRec scope)]
-    | LetMut(name, init, scope) ->
+    | LetMut(name, None, init, scope) ->
         mkTree $"Let mutable %s{name}" node [("init", formatASTRec init)
+                                             ("scope", formatASTRec scope)]
+    | LetMut(name, Some tpe, init, scope) ->
+        mkTree $"Let mutable %s{name}" node [("type annotation", formatPretypeNode tpe)
+                                             ("init", formatASTRec init)
                                              ("scope", formatASTRec scope)]
     | Assign(target, expr) ->
         mkTree $"Assign" node [("target", formatASTRec target)

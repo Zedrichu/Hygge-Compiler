@@ -1,0 +1,25 @@
+type Opt = union {
+    Some: int;
+    None: unit
+};
+
+let mutable x: Opt = Some{10};
+let first: int = match x with {
+    Some{v} -> v;
+    None{_} -> 0
+};
+assert(first = 10);
+
+x <- None{()};
+let second: int = match x with {
+    Some{v} -> v;
+    None{_} -> 99
+};
+assert(second = 99);
+
+x <- Some{42};
+let third: int = match x with {
+    Some{v} -> v;
+    None{_} -> 0
+};
+assert(third = 42)

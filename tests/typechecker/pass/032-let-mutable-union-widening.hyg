@@ -1,0 +1,9 @@
+type Opt = union { Some: int; None: unit };
+
+let mutable x: Opt = Some{1};
+x <- None{()};
+x <- Some{42};
+match x with {
+    Some{v} -> v;
+    None{_} -> 0
+}

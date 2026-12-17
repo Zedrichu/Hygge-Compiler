@@ -191,20 +191,13 @@ and Expr<'E,'T> =
     /// Assertion: fail at runtime if the argument does not evaluate to true.
     | Assertion of arg: Node<'E,'T>
 
-    /// Let-binder, used to introduce a variable with the given 'name' in a
-    /// 'scope'.  The variable is initialised with the result of the expression
-    /// in 'init'.
+    /// Let-binder with optional explicit type annotation. Used to introduce a
+    /// variable with the given 'name' and potential pretype ('tpe') in a 'scope'.
+    /// The variable is initialised with the result of the expression in 'init'.
     | Let of name: string
+           * tpe: PretypeNode option
            * init: Node<'E,'T>
            * scope: Node<'E,'T>
-
-    /// Let-binder with explicit type annotation, used to introduce a variable
-    /// with the given 'name' and pretype ('tpe') in a 'scope'.  The variable is
-    /// initialised with the result of the expression in 'init'.
-    | LetT of name: string
-            * tpe: PretypeNode
-            * init: Node<'E,'T>
-            * scope: Node<'E,'T>
 
     /// Let-binder with explicit recursive function definition, used to introduce
     /// a recursive function with the given 'name' and pretype ('tpe') in a 'scope'.
@@ -214,10 +207,12 @@ and Expr<'E,'T> =
                  * init: Node<'E,'T>
                  * scope: Node<'E,'T>
 
-    /// Let-binder for mutable variables, used to introduce a mutable variable
-    /// with the given 'name' in a 'scope'.  The variable is initialised with
-    /// the result of the expression in 'init'.
+    /// Let-binder with optional type annotation for mutable variables. Used to
+    /// introduce a mutable variable with the given 'name' and potential pretype
+    /// ('tpe') in a 'scope'. The variable is initialised with the result of the
+    /// expression in 'init'.
     | LetMut of name: string
+              * tpe: PretypeNode option
               * init: Node<'E,'T>
               * scope: Node<'E,'T>
 

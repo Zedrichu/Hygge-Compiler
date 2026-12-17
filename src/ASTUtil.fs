@@ -84,21 +84,13 @@ let rec subst (node: Node<'E,'T>) (var: string) (sub: Node<'E,'T>): Node<'E,'T> 
     | Assertion(arg) ->
         {node with Expr = Assertion(subst arg var sub)}
 
-    | Let(vname, init, scope) when vname = var ->
+    | Let(vname, tpe, init, scope) when vname = var ->
         // The variable is shadowed, do not substitute it in the "let" scope
-        {node with Expr = Let(vname, (subst init var sub), scope)}
-    | Let(vname, init, scope) ->
+        {node with Expr = Let(vname, tpe, (subst init var sub), scope)}
+    | Let(vname, tpe, init, scope) ->
         // Propagate the substitution in the "let" scope
-        {node with Expr = Let(vname, (subst init var sub),
+        {node with Expr = Let(vname, tpe, (subst init var sub),
                               (subst scope var sub))}
-
-    | LetT(vname, tpe, init, scope) when vname = var ->
-        // The variable is shadowed, do not substitute it in the "let" scope
-        {node with Expr = LetT(vname, tpe, (subst init var sub), scope)}
-    | LetT(vname, tpe, init, scope) ->
-        // Propagate the substitution in the "let" scope
-        {node with Expr = LetT(vname, tpe, (subst init var sub),
-                               (subst scope var sub))}
 
     | LetRec(vname, _, _, _) when vname = var ->
         // The variable is shadowed, do not substitute it in the "let rec" scope
@@ -109,11 +101,11 @@ let rec subst (node: Node<'E,'T>) (var: string) (sub: Node<'E,'T>): Node<'E,'T> 
         {node with Expr = LetRec(vname, tpe, (subst init var sub),
                                  (subst scope var sub))}
 
-    | LetMut(vname, init, scope) when vname = var ->
+    | LetMut(vname, tpe, init, scope) when vname = var ->
         // Do not substitute the variable in the "let mutable" scope
-        {node with Expr = LetMut(vname, (subst init var sub), scope)}
-    | LetMut(vname, init, scope) ->
-        {node with Expr = LetMut(vname, (subst init var sub),
+        {node with Expr = LetMut(vname, tpe, (subst init var sub), scope)}
+    | LetMut(vname, tpe, init, scope) ->
+        {node with Expr = LetMut(vname, tpe, (subst init var sub),
                                  (subst scope var sub))}
 
     | Assign(target, expr) ->
@@ -213,9 +205,8 @@ let rec freeVars (node: Node<'E,'T>): Set<string> =
                   (Set.union (freeVars ifTrue) (freeVars ifFalse))
     | Seq(nodes) -> freeVarsInList nodes
     | Ascription(_, node) -> freeVars node
-    | Let(name, init, scope)
-    | LetT(name, _, init, scope)
-    | LetMut(name, init, scope) ->
+    | Let(name, _, init, scope)
+    | LetMut(name, _, init, scope) ->
         // All the free variables in the 'let' initialisation, together with all
         // free variables in the scope --- minus the newly-bound variable
         Set.union (freeVars init) (Set.remove name (freeVars scope))
@@ -312,9 +303,8 @@ let rec capturedVars (node: Node<'E,'T>): Set<string> =
                   (Set.union (capturedVars ifTrue) (capturedVars ifFalse))
     | Seq(nodes) -> capturedVarsInList nodes
     | Ascription(_, node) -> capturedVars node
-    | Let(name, init, scope)
-    | LetT(name, _, init, scope)
-    | LetMut(name, init, scope) ->
+    | Let(name, _, init, scope)
+    | LetMut(name, _, init, scope) ->
         // All the captured variables in the 'let' initialisation, together with
         // all captured variables in the scope --- minus the newly-bound var
         Set.union (capturedVars init) (Set.remove name (capturedVars scope))
@@ -412,9 +402,8 @@ let rec freeVarsMap (node: Node<'E,'T>): Map<string,Node<'E,'T>> =
                   (mapUnion (freeVarsMap ifTrue) (freeVarsMap ifFalse))
     | Seq(nodes) -> freeVarsInListNode nodes
     | Ascription(_, node) -> freeVarsMap node
-    | Let(name, init, scope)
-    | LetT(name, _, init, scope)
-    | LetMut(name, init, scope) ->
+    | Let(name, _, init, scope)
+    | LetMut(name, _, init, scope) ->
         // All the free variables in the 'let' initialisation, together with all
         // free variables in the scope --- minus the newly-bound variable
         mapUnion (freeVarsMap init) (Map.remove name (freeVarsMap scope))
@@ -543,17 +532,14 @@ let rec substExprByRef (node: Node<'E,'T>) (expr: Expr<'E,'T>) (sub: ref<Node<'E
         | Assertion(arg) ->
             {node with Expr = Assertion(recurse arg)}
 
-        | Let(vname, init, scope) ->
-            {node with Expr = Let(vname, recurse init, recurse scope)}
-
-        | LetT(vname, tpe, init, scope) ->
-            {node with Expr = LetT(vname, tpe, recurse init, recurse scope)}
+        | Let(vname, tpe, init, scope) ->
+            {node with Expr = Let(vname, tpe, recurse init, recurse scope)}
 
         | LetRec(vname, tpe, init, scope) ->
             {node with Expr = LetRec(vname, tpe, recurse init, recurse scope)}
 
-        | LetMut(vname, init, scope) ->
-            {node with Expr = LetMut(vname, recurse init, recurse scope)}
+        | LetMut(vname, tpe, init, scope) ->
+            {node with Expr = LetMut(vname, tpe, recurse init, recurse scope)}
 
         | Assign(target, e) ->
             {node with Expr = Assign(recurse target, recurse e)}

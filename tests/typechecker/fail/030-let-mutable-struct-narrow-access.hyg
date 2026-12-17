@@ -1,0 +1,5 @@
+type Base = struct { a: int };
+
+let mutable s: Base = struct { a = 1; b = 2 };
+// Widened to Base: field 'b' is not accessible
+s.b
