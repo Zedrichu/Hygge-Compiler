@@ -471,6 +471,7 @@ let internal syncANFCodegenEnvs (fromEnv: ANFCodegenEnv)
 
     assert(loadRes.Env.Frame = toEnv.Frame)
     assert((Set.ofList loadRes.Env.IntVarsInRegs) = (Set.ofList toEnv.IntVarsInRegs))
+    assert((Set.ofList loadRes.Env.FloatVarsInRegs) = (Set.ofList toEnv.FloatVarsInRegs))
 
     loadRes.Asm
 
@@ -1163,26 +1164,39 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
           Env = trueCodegenRes.Env }
 
     | While(condition, body) ->
-        /// Extend needed vars with free variables required in the loop condition and body (incl. target variable)
+        /// Since 'while' loops have unit types (integer registers), a float-typed body needs its
+        /// own frame slot, so its discarded result never enters env.TargetVar into FloatVarsInRegs.
+        let bodyTargetVar, bodyAllocEnv, bodyAllocAsm =
+            match expandType body.Env body.Type with
+            | TFloat ->
+                let tmpVar = Util.genSymbol "~while_body"
+                let frameRes = allocateVarOnFrame env tmpVar
+                (tmpVar, frameRes.Env, frameRes.Asm)
+            | _ -> (env.TargetVar, env, Asm())
+
+        /// Extend needed vars with free variables required in the loop condition and body (incl. target variables)
         let loopNeededVars = Set.unionMany [ env.NeededVars
                                              ASTUtil.freeVars condition
                                              ASTUtil.freeVars body
-                                             Set.singleton env.TargetVar ]
+                                             Set.singleton env.TargetVar
+                                             Set.singleton bodyTargetVar ]
 
         /// Updated ANF codegen environment for the condition piece of the loop
-        let conditionEnv = { env with NeededVars = loopNeededVars }
+        let conditionEnv = { bodyAllocEnv with NeededVars = loopNeededVars }
 
         /// Code generation result for the loop condition assumed in ANF
         let condCodegenRes = doCodegen conditionEnv condition
         let condReg = getIntVarRegister condCodegenRes.Env env.TargetVar
 
         /// Code generation result for the 'while' loop body assumed in ANF
-        let bodyCodegenRes = doCodegen condCodegenRes.Env body
+        let bodyCodegenRes =
+            doCodegen { condCodegenRes.Env with TargetVar = bodyTargetVar } body
 
         /// Assembly code to spill/load variables after the 'while' body, to get the same
         /// register allocation obtained before entering the 'while' condition.
         /// Sync the full loop environment back to the condition entry state
-        let syncAsm = syncANFCodegenEnvs bodyCodegenRes.Env conditionEnv
+        let syncAsm =
+            syncANFCodegenEnvs { bodyCodegenRes.Env with TargetVar = env.TargetVar } conditionEnv
 
         /// Label to mark the beginning of the 'while' loop
         let whileBeginLabel = Util.genSymbol "while_loop_begin"
@@ -1198,7 +1212,8 @@ and internal doLetInitCodegen (env: ANFCodegenEnv) (init: TypedAST): ANFCodegenR
         // address --- and this can be important if the compilation of 'body'
         // produces a large amount of assembly code
         let whileAsm =
-            Asm(RV.LABEL(whileBeginLabel))
+            bodyAllocAsm
+            ++ Asm(RV.LABEL(whileBeginLabel))
             ++ condCodegenRes.Asm
                    .AddText([
                         (RV.BNEZ(condReg, whileBodyBeginLabel),

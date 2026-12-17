@@ -1,0 +1,14 @@
+type Base = struct { a: int };
+type Sub = struct { a: int; b: int };
+
+let sub: Sub = struct { a = 10; b = 20 };
+let mutable s: Base = sub;
+assert(s.a = 10);
+
+s.a <- 15;
+assert(s.a = 15);
+assert(sub.a = 15);
+
+s <- struct { a = 42 };
+assert(s.a = 42);
+assert(sub.a = 15)

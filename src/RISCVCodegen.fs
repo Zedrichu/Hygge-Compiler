@@ -1083,9 +1083,9 @@ let rec internal doCodegen (env: CodegenEnv) (node: TypedAST): Asm =
         /// If the expression is a function then we check the return type
         /// to target the correct output register, FPReg for float, Reg for int.
         let retCode =
-            match expr.Type with
+            match expandType expr.Env expr.Type with
             | TFun (_, retType) ->
-                match retType with
+                match expandType expr.Env retType with
                 | TFloat ->
                     Asm(RV.FMV_S(FPReg.r(env.FPTarget), FPReg.fa0),
                     $"Copy function return value to target floating point register")
